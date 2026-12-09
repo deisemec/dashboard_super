@@ -504,7 +504,7 @@ function openAnnualUnit(groupIndex,unitIndex){
   });
   content+='</div>';
   document.getElementById('body').innerHTML=content;
-  new bootstrap.Modal(document.getElementById('modal')).show();
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modal')).show();
 }
 
 function miniBadges(d){
@@ -603,7 +603,7 @@ function openUnit(idx,supKey){
   }
   content+='</div>';
   document.getElementById('body').innerHTML=content;
-  new bootstrap.Modal(document.getElementById('modal')).show();
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modal')).show();
 }
 
 function numericValue(d,keys){
@@ -645,6 +645,23 @@ function consolidatedStats(g){
     novatos:r.filter(d=>yes(d.novatos)).length
   };
 }
+function consolidatedMiniBadges(g,x){
+  const badges=[
+    `<span class="pill neutral">AAI: ${x.aai}</span>`,
+    `<span class="pill ${x.necessidade>0?'warn':'ok'}">Necessita AAI: ${x.necessidade>0?x.necessidade:'Não'}</span>`,
+    `<span class="pill ${x.mp>0?'bad':'neutral'}">MP: ${x.mp}</span>`
+  ];
+  if(x.laudo>0)badges.push(`<span class="pill neutral">Laudo: ${x.laudo}</span>`);
+  if(x.alunos>0)badges.push(`<span class="pill neutral">Alunos: ${x.alunos}</span>`);
+  if(x.sei>0)badges.push(`<span class="pill neutral">SEI: ${x.sei}</span>`);
+  if(x.avaliativo>0)badges.push(`<span class="pill ok">Aval. inserida: ${x.avaliativo}</span>`);
+  if(x.projeto>0)badges.push(`<span class="pill ok">Projeto: ${x.projeto}</span>`);
+  if(x.desreg>0)badges.push(`<span class="pill warn">Desreg.: ${x.desreg}</span>`);
+  if(x.formProf>0)badges.push(`<span class="pill ok">Form. prof.: ${x.formProf}</span>`);
+  if(x.formAAI>0)badges.push(`<span class="pill ok">Form. AAI: ${x.formAAI}</span>`);
+  if(x.novatos>0)badges.push(`<span class="pill neutral">Novatos: ${x.novatos}</span>`);
+  return badges.join('');
+}
 function openConsolidatedUnit(index){
   const g=CONSOLIDATED_GROUPS[index];
   if(!g)return;
@@ -657,32 +674,53 @@ function openConsolidatedUnit(index){
   });
   content+='</div>';
   document.getElementById('body').innerHTML=content;
-  new bootstrap.Modal(document.getElementById('modal')).show();
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modal')).show();
 }
 function renderConsolidated(){
   const arr=getRows();
   CONSOLIDATED_GROUPS=buildConsolidatedGroups(arr);
   const sourceMonths=[...new Set(arr.map(d=>d._month).filter(Boolean))].sort(sortMonths);
-  const all=arr;
-  const total=all.length;
-  const totals=all.reduce((s,d)=>{const x=consolidatedStats({rows:[d]});return {
-    laudo:s.laudo+x.laudo,aai:s.aai+x.aai,alunos:s.alunos+x.alunos,necessidade:s.necessidade+x.necessidade,sei:s.sei+x.sei,mp:s.mp+x.mp,avaliativo:s.avaliativo+x.avaliativo,projeto:s.projeto+x.projeto,desreg:s.desreg+x.desreg,formProf:s.formProf+x.formProf,formAAI:s.formAAI+x.formAAI,novatos:s.novatos+x.novatos
-  }},{laudo:0,aai:0,alunos:0,necessidade:0,sei:0,mp:0,avaliativo:0,projeto:0,desreg:0,formProf:0,formAAI:0,novatos:0});
+
   let h=`<div class="row g-3 mb-4">${renderCards(arr)}</div>`;
-  h+=`<div class="mb-3">
-    <div><h2 class="h5 fw-bold mb-1">Consolidado — todos os meses</h2>
-    <div class="small text-secondary">Soma dos registros de todos os meses atualmente incorporados. Valores numéricos são somados; indicadores de ocorrência são contabilizados. Clique na unidade para ver todos os registros que compõem o total.</div></div>
-    <div class="search d-flex align-items-center gap-2 mt-3" style="max-width:100%;"><i class="bi bi-search text-secondary"></i><input id="q" class="form-control" placeholder="Pesquisar Superintendente OU Unidade" oninput="setSearch(this.value)" value="${esc(SEARCH_QUERY)}"></div>
-  </div>`;
-  h+=`<div class="annual-summary mb-4"><div class="p-3 border-bottom" style="border-color:var(--line)!important"><b>Meses incluídos</b></div><div class="table-responsive"><table class="table align-middle"><thead><tr><th>Mês</th><th>Registros</th><th>Superintendentes</th><th>Unidades</th></tr></thead><tbody>`;
-  sourceMonths.forEach(m=>{const rows=arr.filter(r=>r._month===m);const sups=new Set(rows.map(r=>personKey(r.superintendente)).filter(Boolean));const uns=new Set(rows.map(r=>normUnitKey(r.unidade)).filter(Boolean));h+=`<tr><td><span class="annual-month">${esc(m.replace(' 2026',''))}</span></td><td><b>${rows.length}</b></td><td>${sups.size}</td><td>${uns.size}</td></tr>`});
-  h+=`<tr class="fw-bold"><td>Total somado</td><td>${total}</td><td>${new Set(all.map(r=>personKey(r.superintendente)).filter(Boolean)).size}</td><td>${new Set(all.map(r=>normUnitKey(r.unidade)).filter(Boolean)).size}</td></tr></tbody></table></div></div>`;
-  h+=`<div class="consolidated-table table-responsive"><table class="table align-middle"><thead><tr><th>Superintendente</th><th>Unidade</th><th>Registros</th><th>Meses</th><th>PEE com laudo</th><th>AAI</th><th>Alunos</th><th>Necessidade AAI</th><th>Processos SEI</th><th>MP</th><th>Aval. inserida</th><th>Projeto</th><th>Desreg. severa</th><th>Form. professores</th><th>Form. AAI</th><th>Novatos</th></tr></thead><tbody>`;
-  CONSOLIDATED_GROUPS.forEach((g,i)=>{const x=consolidatedStats(g);h+=`<tr class="consolidated-click" onclick="openConsolidatedUnit(${i})"><td><b>${esc(g.displaySup)}</b></td><td>${esc(g.displayUnit)}</td><td>${x.registros}</td><td>${x.meses}</td><td>${x.laudo}</td><td>${x.aai}</td><td>${x.alunos||'—'}</td><td>${x.necessidade}</td><td>${x.sei}</td><td>${x.mp}</td><td>${x.avaliativo}</td><td>${x.projeto}</td><td>${x.desreg}</td><td>${x.formProf}</td><td>${x.formAAI}</td><td>${x.novatos}</td></tr>`});
-  h+=`<tr class="total-row"><td colspan="2">TOTAL ${SEARCH_QUERY.trim()?'FILTRADO':'GERAL'}</td><td>${total}</td><td>${new Set(all.map(r=>r._month).filter(Boolean)).size}</td><td>${totals.laudo}</td><td>${totals.aai}</td><td>${totals.alunos||'—'}</td><td>${totals.necessidade}</td><td>${totals.sei}</td><td>${totals.mp}</td><td>${totals.avaliativo}</td><td>${totals.projeto}</td><td>${totals.desreg}</td><td>${totals.formProf}</td><td>${totals.formAAI}</td><td>${totals.novatos}</td></tr>`;
-  h+='</tbody></table></div>';
+  h+=`<div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-3">
+    <div><h2 class="h5 fw-bold mb-1">Superintendentes</h2>
+    <div class="small text-secondary">Clique no nome para visualizar as unidades e os registros consolidados de todos os meses.</div></div>
+    <div class="search d-flex align-items-center gap-2"><i class="bi bi-search text-secondary"></i>
+    <input id="q" placeholder="Pesquisar superintendente ou unidade" oninput="setSearch(this.value)" value="${esc(SEARCH_QUERY)}"></div>
+  </div><div class="row g-3">`;
+
+  const supMap=new Map();
+  CONSOLIDATED_GROUPS.forEach((g,idx)=>{
+    const key=personKey(g.displaySup)||'(SEM SUPERINTENDENTE)';
+    if(!supMap.has(key)){
+      supMap.set(key,{key,name:g.displaySup,items:[]});
+    }
+    supMap.get(key).items.push({g,idx});
+  });
+
+  [...supMap.values()].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).forEach((group,i)=>{
+    const id='cs'+i;
+    const units=group.items;
+    h+=`<div class="col-12 col-md-6 col-xl-4"><div class="super">
+      <div class="super-head d-flex justify-content-between align-items-center" onclick="toggle('${id}',this)">
+        <div><div class="name">${esc(group.name)}</div><div class="meta">${units.length} unidade${units.length===1?'':'s'} de ensino</div></div>
+        <i class="bi bi-chevron-down"></i>
+      </div>
+      <div id="${id}" class="unit-list d-none">${units.map(({g,idx})=>{
+        const x=consolidatedStats(g);
+        const mesLabel=`${x.meses} ${x.meses===1?'mês':'meses'}`;
+        return `<div class="unit" onclick="openConsolidatedUnit(${idx})">
+          <div class="d-flex justify-content-between gap-2"><b>${esc(g.displayUnit)}</b><span class="pill neutral">${x.registros} reg. · ${mesLabel}</span></div>
+          ${consolidatedMiniBadges(g,x)}
+        </div>`;
+      }).join('')}</div></div></div>`;
+  });
+
+  h+='</div>';
   document.getElementById('app').innerHTML=h;
-  if(document.getElementById('footerInfo'))document.getElementById('footerInfo').textContent=`Consolidado · ${sourceMonths.length} meses · ${total} registros somados · indicadores recalculados automaticamente.`;
+  if(document.getElementById('footerInfo')){
+    document.getElementById('footerInfo').textContent=`Consolidado · ${sourceMonths.length} meses · ${arr.length} registros somados · indicadores recalculados automaticamente.`;
+  }
 }
 
 function renderAnnual(){
@@ -765,8 +803,8 @@ async function saveUpdatedHtml(){
     let html='<!doctype html>\n'+cloneDoc.outerHTML;
     const dataLiteral=JSON.stringify(cleanData);
     const sourcesLiteral=JSON.stringify(SOURCES);
-    html=html.replace(/const BASE_DATA=\{[\s\S]*?\};\nconst DATA_VERSION=/,`const BASE_DATA=${dataLiteral};\nconst DATA_VERSION=`);
-    html=html.replace(/const BASE_SOURCES=\{[\s\S]*?\};\nfunction loadState\(\)/,`const BASE_SOURCES=${sourcesLiteral};\nfunction loadState()`);
+    html=html.replace(/const BASE_DATA=\{[\s\S]*?\};\nconst DATA_VERSION=/,()=>`const BASE_DATA=${dataLiteral};\nconst DATA_VERSION=`);
+    html=html.replace(/const BASE_SOURCES=\{[\s\S]*?\};\nfunction loadState\(\)/,()=>`const BASE_SOURCES=${sourcesLiteral};\nfunction loadState()`);
     const version='2026-saved-'+Date.now();
     html=html.replace(/const DATA_VERSION='[^']*';/,`const DATA_VERSION='${version}';`);
     html=html.replace(/const STORAGE_KEY='[^']*';/,`const STORAGE_KEY='dei_dashboard_inclusiva_2026_${version}';`);
