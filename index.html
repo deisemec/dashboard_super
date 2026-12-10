@@ -73,7 +73,7 @@
           </div>
         </div>
         <div class="d-flex gap-2 flex-wrap">
-          <button class="btn action-btn" id="syncBtn" type="button" onclick="carregarDados(true)">
+          <button class="btn action-btn" id="syncBtn" type="button">
             <i class="bi bi-arrow-clockwise me-1"></i>Sincronizar Drive
           </button>
         </div>
@@ -113,120 +113,145 @@
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
   <script>
-    // COLE AQUI A URL DE IMPLANTAÇÃO DO APPS SCRIPT (/exec)
-    const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbzMpE4GM41dFba-ru0r0LN_2JfL4DygsIZtYKCZDF1ox-zZTyVDC34zuvTbYKhDzcELoA/exec';
+    const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzMpE4GM41dFba-ru0r0LN_2JfL4DygsIZtYKCZDF1ox-zZTyVDC34zuvTbYKhDzcELoA/exec";
 
     let BASE_DATA = {};
-    let currentMonth = 'Consolidado';
-    let searchQuery = '';
+    let currentMonth = "Consolidado";
+    let searchQuery = "";
     let consolidatedCache = [];
     let monthRecordsCache = [];
-    const bsModal = new bootstrap.Modal(document.getElementById('modal'));
+    const bsModal = new bootstrap.Modal(document.getElementById("modal"));
 
     const ORDEM_MESES = {
-      'Janeiro': 1, 'Fevereiro': 2, 'Março': 3, 'Abril': 4,
-      'Maio': 5, 'Junho': 6, 'Julho': 7, 'Agosto': 8,
-      'Setembro': 9, 'Outubro': 10, 'Novembro': 11, 'Dezembro': 12
+      "Janeiro": 1, "Fevereiro": 2, "Março": 3, "Abril": 4,
+      "Maio": 5, "Junho": 6, "Julho": 7, "Agosto": 8,
+      "Setembro": 9, "Outubro": 10, "Novembro": 11, "Dezembro": 12
     };
 
     const NOMES_MESES_PT = [
-      '', 'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
-      'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+      "", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+      "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
     ];
 
     const MESES_INGLES = {
-      'Jan': 1, 'Feb': 2, 'Mar': 3, 'Apr': 4, 'May': 5, 'Jun': 6,
-      'Jul': 7, 'Aug': 8, 'Sep': 9, 'Oct': 10, 'Nov': 11, 'Dec': 12
+      "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
+      "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12
     };
 
+    window.addEventListener("error", function (e) {
+      const app = document.getElementById("app");
+      if (app && app.innerHTML.indexOf("spinner-border") !== -1) {
+        app.innerHTML = '<div class="alert alert-danger rounded-4"><b>Erro no painel:</b> ' + escapeHtml(e.message) + '</div>';
+      }
+    });
+
     function normalizarMesFront(mesRaw) {
-      const s = String(mesRaw || '').trim();
+      const s = String(mesRaw == null ? "" : mesRaw).trim();
       const matchEn = s.match(/^[A-Za-z]{3}\s+([A-Za-z]{3})\s+\d{1,2}\s+(\d{4})/);
       if (matchEn && MESES_INGLES[matchEn[1]]) {
-        return `${NOMES_MESES_PT[MESES_INGLES[matchEn[1]]]} ${matchEn[2]}`;
+        return NOMES_MESES_PT[MESES_INGLES[matchEn[1]]] + " " + matchEn[2];
       }
       return s;
     }
 
     function formatarTimestampFront(tsRaw) {
-      const s = String(tsRaw || '').trim();
+      const s = String(tsRaw == null ? "" : tsRaw).trim();
       const matchEn = s.match(/^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})\s+(\d{2}:\d{2})/);
       if (matchEn && MESES_INGLES[matchEn[1]]) {
-        const mes = String(MESES_INGLES[matchEn[1]]).padStart(2, '0');
-        const dia = String(matchEn[2]).padStart(2, '0');
-        return `${dia}/${mes}/${matchEn[3]} ${matchEn[4]}`;
+        const mes = String(MESES_INGLES[matchEn[1]]).padStart(2, "0");
+        const dia = String(matchEn[2]).padStart(2, "0");
+        return dia + "/" + mes + "/" + matchEn[3] + " " + matchEn[4];
       }
       return s;
     }
 
     function normalizarPayloadMeses(mesesObj) {
       const limpo = {};
-      Object.entries(mesesObj || {}).forEach(([chaveMes, lista]) => {
+      Object.entries(mesesObj || {}).forEach(function (entry) {
+        const chaveMes = entry[0];
+        const lista = entry[1];
         const mesNorm = normalizarMesFront(chaveMes);
         if (!limpo[mesNorm]) limpo[mesNorm] = [];
-        (lista || []).forEach(item => {
-          limpo[mesNorm].push({
-            ...item,
+        (lista || []).forEach(function (item) {
+          limpo[mesNorm].push(Object.assign({}, item, {
             mes: normalizarMesFront(item.mes || mesNorm),
             timestamp: formatarTimestampFront(item.timestamp)
-          });
+          }));
         });
       });
       return limpo;
     }
 
     function pesoMes(nomeMes) {
-      const [m, ano] = nomeMes.split(' ');
+      const partes = String(nomeMes || "").split(" ");
+      const m = partes[0];
+      const ano = partes[1];
       return (parseInt(ano, 10) || 2026) * 100 + (ORDEM_MESES[m] || 0);
     }
 
-    async function carregarDados(forcarReleitura = false) {
-      const btn = document.getElementById('syncBtn');
-      const statusEl = document.getElementById('syncStatus');
+    async function carregarDados(forcarReleitura) {
+      const btn = document.getElementById("syncBtn");
+      const statusEl = document.getElementById("syncStatus");
       btn.disabled = true;
       btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Sincronizando...';
 
+      const controller = new AbortController();
+      const timeoutId = setTimeout(function () { controller.abort(); }, 25000);
+
       try {
-        if (!WEB_APP_URL || WEB_APP_URL.includes('COLE_AQUI')) {
-          throw new Error('A constante WEB_APP_URL ainda não foi preenchida no index.html.');
-        }
+        const sep = WEB_APP_URL.indexOf("?") === -1 ? "?" : "&";
+        const url = forcarReleitura
+          ? WEB_APP_URL + sep + "refresh=1&t=" + Date.now()
+          : WEB_APP_URL + sep + "t=" + Date.now();
 
-        const url = forcarReleitura ? `${WEB_APP_URL}?refresh=1` : WEB_APP_URL;
-        const resp = await fetch(url, { redirect: 'follow' });
+        const resp = await fetch(url, {
+          method: "GET",
+          redirect: "follow",
+          cache: "no-store",
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+
         const texto = await resp.text();
-
         let json;
         try {
           json = JSON.parse(texto);
         } catch (parseErr) {
-          throw new Error('O Apps Script retornou HTML em vez de JSON (verifique se a URL termina em /exec e se o acesso está como "Qualquer pessoa").');
+          throw new Error("Resposta inválida do Apps Script (verifique se a implantação está publicada como Qualquer pessoa).");
         }
 
-        if (json.status === 'ok' && json.meses) {
+        if (json.status === "ok" && json.meses) {
           BASE_DATA = normalizarPayloadMeses(json.meses);
-          localStorage.setItem('cache_inclusiva_2026_v2', JSON.stringify({
-            atualizado_em: json.atualizado_em,
-            meses: BASE_DATA
-          }));
-          statusEl.textContent = `Sincronizado com Google Drive em ${json.atualizado_em}`;
+          try {
+            localStorage.setItem("cache_inclusiva_2026_v3", JSON.stringify({
+              atualizado_em: json.atualizado_em,
+              meses: BASE_DATA
+            }));
+          } catch (storageErr) {}
+          statusEl.textContent = "Sincronizado com Google Drive em " + json.atualizado_em;
           renderTabs();
           renderApp();
         } else {
-          throw new Error(json.message || 'Resposta inesperada do Apps Script.');
+          throw new Error(json.message || "O Apps Script não retornou os meses esperados.");
         }
       } catch (err) {
-        const cache = localStorage.getItem('cache_inclusiva_2026_v2');
+        clearTimeout(timeoutId);
+        const msgErro = err.name === "AbortError"
+          ? "Tempo limite de 25 segundos esgotado ao aguardar o Google Drive."
+          : err.message;
+
+        const cache = localStorage.getItem("cache_inclusiva_2026_v3");
         if (cache) {
           const parsed = JSON.parse(cache);
           BASE_DATA = normalizarPayloadMeses(parsed.meses || {});
-          statusEl.textContent = `Exibindo cópia local (${parsed.atualizado_em}) · Falha na atualização`;
+          statusEl.textContent = "Exibindo cópia local (" + parsed.atualizado_em + ") · " + msgErro;
           renderTabs();
           renderApp();
         } else {
-          document.getElementById('app').innerHTML = `
-            <div class="alert alert-warning rounded-4">
-              <b>Erro de conexão com o Apps Script:</b> ${escapeHtml(err.message)}
-            </div>`;
+          document.getElementById("app").innerHTML =
+            '<div class="alert alert-warning rounded-4">' +
+            '<b>Falha na sincronização:</b> ' + escapeHtml(msgErro) +
+            '</div>';
         }
       } finally {
         btn.disabled = false;
@@ -235,26 +260,26 @@
     }
 
     function getMesesOrdenados() {
-      return Object.keys(BASE_DATA).sort((a, b) => pesoMes(b) - pesoMes(a));
+      return Object.keys(BASE_DATA).sort(function (a, b) { return pesoMes(b) - pesoMes(a); });
     }
 
     function renderTabs() {
       const meses = getMesesOrdenados();
-      const tabs = document.getElementById('tabs');
-      let html = `
-        <li class="nav-item">
-          <button class="nav-link tab ${currentMonth === 'Consolidado' ? 'active' : ''}" onclick="setMonth('Consolidado')">
-            <i class="bi bi-table me-1"></i>Consolidado
-          </button>
-        </li>`;
+      const tabs = document.getElementById("tabs");
+      let html =
+        '<li class="nav-item">' +
+          '<button class="nav-link tab ' + (currentMonth === "Consolidado" ? "active" : "") + '" onclick="setMonth(\'Consolidado\')">' +
+            '<i class="bi bi-table me-1"></i>Consolidado' +
+          '</button>' +
+        '</li>';
 
-      meses.forEach(m => {
-        html += `
-          <li class="nav-item">
-            <button class="nav-link tab ${currentMonth === m ? 'active' : ''}" onclick="setMonth('${escapeHtml(m)}')">
-              <i class="bi bi-calendar3 me-1"></i>${escapeHtml(m)}
-            </button>
-          </li>`;
+      meses.forEach(function (m) {
+        html +=
+          '<li class="nav-item">' +
+            '<button class="nav-link tab ' + (currentMonth === m ? "active" : "") + '" onclick="setMonth(\'' + escapeHtml(m) + '\')">' +
+              '<i class="bi bi-calendar3 me-1"></i>' + escapeHtml(m) +
+            '</button>' +
+          '</li>';
       });
       tabs.innerHTML = html;
     }
@@ -266,22 +291,25 @@
     }
 
     function setSearch(val) {
-      searchQuery = val.trim().toLowerCase();
+      searchQuery = String(val || "").trim().toLowerCase();
       renderApp();
-      const inp = document.getElementById('q');
-      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+      const inp = document.getElementById("q");
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
     }
 
     function filtrarRegistros(lista) {
       if (!searchQuery) return lista;
-      return lista.filter(r =>
-        r.superintendente.toLowerCase().includes(searchQuery) ||
-        r.unidade.toLowerCase().includes(searchQuery)
-      );
+      return lista.filter(function (r) {
+        return String(r.superintendente || "").toLowerCase().indexOf(searchQuery) !== -1 ||
+               String(r.unidade || "").toLowerCase().indexOf(searchQuery) !== -1;
+      });
     }
 
     function renderApp() {
-      if (currentMonth === 'Consolidado') {
+      if (currentMonth === "Consolidado") {
         renderConsolidado();
       } else {
         renderMesIndividual(currentMonth);
@@ -290,32 +318,34 @@
 
     function renderConsolidado() {
       const meses = getMesesOrdenados();
-      const todos = meses.flatMap(m => BASE_DATA[m] || []);
+      const todos = meses.reduce(function (acc, m) {
+        return acc.concat(BASE_DATA[m] || []);
+      }, []);
       const filtrados = filtrarRegistros(todos);
 
-      const supersUnicos = new Set(filtrados.map(r => r.superintendente.toLowerCase()));
-      const unidadesUnicas = new Set(filtrados.map(r => r.unidade.toLowerCase()));
-      const somaLaudo = filtrados.reduce((s, r) => s + (r.laudo || 0), 0);
-      const somaAAI = filtrados.reduce((s, r) => s + (r.aai_qtd || 0), 0);
-      const somaNovatos = filtrados.reduce((s, r) => s + (r.novatos_qtd || 0), 0);
+      const supersUnicos = new Set(filtrados.map(function (r) { return String(r.superintendente || "").toLowerCase(); }));
+      const unidadesUnicas = new Set(filtrados.map(function (r) { return String(r.unidade || "").toLowerCase(); }));
+      const somaLaudo = filtrados.reduce(function (s, r) { return s + (Number(r.laudo) || 0); }, 0);
+      const somaAAI = filtrados.reduce(function (s, r) { return s + (Number(r.aai_qtd) || 0); }, 0);
+      const somaNovatos = filtrados.reduce(function (s, r) { return s + (Number(r.novatos_qtd) || 0); }, 0);
 
-      let linhasResumo = '';
-      meses.forEach(m => {
+      let linhasResumo = "";
+      meses.forEach(function (m) {
         const regM = BASE_DATA[m] || [];
-        const supM = new Set(regM.map(r => r.superintendente.toLowerCase())).size;
-        const uniM = new Set(regM.map(r => r.unidade.toLowerCase())).size;
-        linhasResumo += `
-          <tr style="cursor:pointer" onclick="setMonth('${escapeHtml(m)}')">
-            <td><span class="annual-month">${escapeHtml(m)}</span></td>
-            <td><b>${regM.length}</b></td>
-            <td>${supM}</td>
-            <td>${uniM}</td>
-          </tr>`;
+        const supM = new Set(regM.map(function (r) { return String(r.superintendente || "").toLowerCase(); })).size;
+        const uniM = new Set(regM.map(function (r) { return String(r.unidade || "").toLowerCase(); })).size;
+        linhasResumo +=
+          '<tr style="cursor:pointer" onclick="setMonth(\'' + escapeHtml(m) + '\')">' +
+            '<td><span class="annual-month">' + escapeHtml(m) + '</span></td>' +
+            '<td><b>' + regM.length + '</b></td>' +
+            '<td>' + supM + '</td>' +
+            '<td>' + uniM + '</td>' +
+          '</tr>';
       });
 
       const mapa = new Map();
-      filtrados.forEach(r => {
-        const chave = `${r.superintendente.toLowerCase()}||${r.unidade.toLowerCase()}`;
+      filtrados.forEach(function (r) {
+        const chave = String(r.superintendente || "").toLowerCase() + "||" + String(r.unidade || "").toLowerCase();
         if (!mapa.has(chave)) {
           mapa.set(chave, {
             superintendente: r.superintendente,
@@ -330,30 +360,30 @@
         const g = mapa.get(chave);
         g.registros.push(r);
         g.mesesSet.add(r.mes);
-        g.laudo += r.laudo || 0;
-        g.aai += r.aai_qtd || 0;
-        g.novatos += r.novatos_qtd || 0;
-        g.nec_aai += r.necessidade_aai || 0;
-        g.sei += r.processo_sei || 0;
-        g.mp += r.mp || 0;
-        g.aval += r.aval_inserida || 0;
-        g.projeto += r.projeto || 0;
-        g.desreg += r.desreg || 0;
-        g.form_prof += r.form_prof || 0;
-        g.form_aai += r.form_aai || 0;
-        g.nov_flag += r.novatos_flag || 0;
-        g.desist += r.desistencia_aai || 0;
+        g.laudo += Number(r.laudo) || 0;
+        g.aai += Number(r.aai_qtd) || 0;
+        g.novatos += Number(r.novatos_qtd) || 0;
+        g.nec_aai += Number(r.necessidade_aai) || 0;
+        g.sei += Number(r.processo_sei) || 0;
+        g.mp += Number(r.mp) || 0;
+        g.aval += Number(r.aval_inserida) || 0;
+        g.projeto += Number(r.projeto) || 0;
+        g.desreg += Number(r.desreg) || 0;
+        g.form_prof += Number(r.form_prof) || 0;
+        g.form_aai += Number(r.form_aai) || 0;
+        g.nov_flag += Number(r.novatos_flag) || 0;
+        g.desist += Number(r.desistencia_aai) || 0;
       });
 
-      consolidatedCache = Array.from(mapa.values()).sort((a, b) =>
-        a.superintendente.localeCompare(b.superintendente, 'pt-BR') ||
-        a.unidade.localeCompare(b.unidade, 'pt-BR')
-      );
+      consolidatedCache = Array.from(mapa.values()).sort(function (a, b) {
+        return String(a.superintendente).localeCompare(String(b.superintendente), "pt-BR") ||
+               String(a.unidade).localeCompare(String(b.unidade), "pt-BR");
+      });
 
-      let totais = { reg: 0, laudo: 0, aai: 0, novatos: 0, nec_aai: 0, sei: 0, mp: 0, aval: 0, projeto: 0, desreg: 0, form_prof: 0, form_aai: 0, nov_flag: 0, desist: 0 };
-      let linhasTabela = '';
+      const totais = { reg: 0, laudo: 0, aai: 0, novatos: 0, nec_aai: 0, sei: 0, mp: 0, aval: 0, projeto: 0, desreg: 0, form_prof: 0, form_aai: 0, nov_flag: 0, desist: 0 };
+      let linhasTabela = "";
 
-      consolidatedCache.forEach((g, idx) => {
+      consolidatedCache.forEach(function (g, idx) {
         totais.reg += g.registros.length;
         totais.laudo += g.laudo;
         totais.aai += g.aai;
@@ -369,211 +399,237 @@
         totais.nov_flag += g.nov_flag;
         totais.desist += g.desist;
 
-        linhasTabela += `
-          <tr class="consolidated-click" onclick="abrirModalConsolidado(${idx})">
-            <td><b>${escapeHtml(g.superintendente)}</b></td>
-            <td>${escapeHtml(g.unidade)}</td>
-            <td>${g.registros.length}</td>
-            <td>${g.mesesSet.size}</td>
-            <td>${g.laudo}</td>
-            <td>${g.aai}</td>
-            <td>${g.novatos || '—'}</td>
-            <td>${g.nec_aai}</td>
-            <td>${g.sei}</td>
-            <td>${g.mp}</td>
-            <td>${g.aval}</td>
-            <td>${g.projeto}</td>
-            <td>${g.desreg}</td>
-            <td>${g.form_prof}</td>
-            <td>${g.form_aai}</td>
-            <td>${g.nov_flag}</td>
-            <td>${g.desist}</td>
-          </tr>`;
+        linhasTabela +=
+          '<tr class="consolidated-click" onclick="abrirModalConsolidado(' + idx + ')">' +
+            '<td><b>' + escapeHtml(g.superintendente) + '</b></td>' +
+            '<td>' + escapeHtml(g.unidade) + '</td>' +
+            '<td>' + g.registros.length + '</td>' +
+            '<td>' + g.mesesSet.size + '</td>' +
+            '<td>' + g.laudo + '</td>' +
+            '<td>' + g.aai + '</td>' +
+            '<td>' + (g.novatos || "—") + '</td>' +
+            '<td>' + g.nec_aai + '</td>' +
+            '<td>' + g.sei + '</td>' +
+            '<td>' + g.mp + '</td>' +
+            '<td>' + g.aval + '</td>' +
+            '<td>' + g.projeto + '</td>' +
+            '<td>' + g.desreg + '</td>' +
+            '<td>' + g.form_prof + '</td>' +
+            '<td>' + g.form_aai + '</td>' +
+            '<td>' + g.nov_flag + '</td>' +
+            '<td>' + g.desist + '</td>' +
+          '</tr>';
       });
 
-      document.getElementById('app').innerHTML = `
-        <div class="row g-3 mb-4">
-          <div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-database"></i><div class="num">${filtrados.length}</div><div class="lbl">Registros somados</div></div></div>
-          <div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-calendar3"></i><div class="num">${meses.length}</div><div class="lbl">Meses integrados</div></div></div>
-          <div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-person-workspace"></i><div class="num">${supersUnicos.size}</div><div class="lbl">Superintendentes</div></div></div>
-          <div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-buildings"></i><div class="num">${unidadesUnicas.size}</div><div class="lbl">Unidades únicas</div></div></div>
-          <div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-person-badge"></i><div class="num">${somaLaudo}</div><div class="lbl">PEE com laudo</div></div></div>
-          <div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-people"></i><div class="num">${somaAAI}</div><div class="lbl">AAI · soma</div></div></div>
-          <div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-person-plus"></i><div class="num">${somaNovatos}</div><div class="lbl">Novatos identif.</div></div></div>
-        </div>
+      const totalSupersGeral = new Set(todos.map(function (r) { return String(r.superintendente || "").toLowerCase(); })).size;
+      const totalUnidadesGeral = new Set(todos.map(function (r) { return String(r.unidade || "").toLowerCase(); })).size;
 
-        <div class="mb-3">
-          <h2 class="h5 fw-bold mb-1">Consolidado — todos os meses</h2>
-          <div class="small text-secondary">Clique em qualquer linha da tabela para abrir o histórico completo de acompanhamento da unidade.</div>
-          <div class="search d-flex align-items-center gap-2 mt-3">
-            <i class="bi bi-search text-secondary"></i>
-            <input id="q" placeholder="Pesquisar Superintendente ou Unidade de Ensino..." oninput="setSearch(this.value)" value="${escapeHtml(searchQuery)}">
-          </div>
-        </div>
+      document.getElementById("app").innerHTML =
+        '<div class="row g-3 mb-4">' +
+          '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-database"></i><div class="num">' + filtrados.length + '</div><div class="lbl">Registros somados</div></div></div>' +
+          '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-calendar3"></i><div class="num">' + meses.length + '</div><div class="lbl">Meses integrados</div></div></div>' +
+          '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-person-workspace"></i><div class="num">' + supersUnicos.size + '</div><div class="lbl">Superintendentes</div></div></div>' +
+          '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-buildings"></i><div class="num">' + unidadesUnicas.size + '</div><div class="lbl">Unidades únicas</div></div></div>' +
+          '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-person-badge"></i><div class="num">' + somaLaudo + '</div><div class="lbl">PEE com laudo</div></div></div>' +
+          '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-people"></i><div class="num">' + somaAAI + '</div><div class="lbl">AAI · soma</div></div></div>' +
+          '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-person-plus"></i><div class="num">' + somaNovatos + '</div><div class="lbl">Novatos identif.</div></div></div>' +
+        '</div>' +
 
-        <div class="annual-summary mb-4">
-          <div class="p-3 border-bottom" style="border-color:var(--line)!important"><b>Meses incluídos na base</b></div>
-          <div class="table-responsive">
-            <table class="table align-middle mb-0">
-              <thead><tr><th>Mês</th><th>Registros</th><th>Superintendentes</th><th>Unidades</th></tr></thead>
-              <tbody>
-                ${linhasResumo}
-                <tr class="fw-bold bg-light"><td>Total Geral</td><td>${todos.length}</td><td>${new Set(todos.map(r=>r.superintendente.toLowerCase())).size}</td><td>${new Set(todos.map(r=>r.unidade.toLowerCase())).size}</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+        '<div class="mb-3">' +
+          '<h2 class="h5 fw-bold mb-1">Consolidado — todos os meses</h2>' +
+          '<div class="small text-secondary">Clique em qualquer linha da tabela para abrir o histórico completo de acompanhamento da unidade.</div>' +
+          '<div class="search d-flex align-items-center gap-2 mt-3">' +
+            '<i class="bi bi-search text-secondary"></i>' +
+            '<input id="q" placeholder="Pesquisar Superintendente ou Unidade de Ensino..." oninput="setSearch(this.value)" value="' + escapeHtml(searchQuery) + '">' +
+          '</div>' +
+        '</div>' +
 
-        <div class="consolidated-table table-responsive">
-          <table class="table align-middle">
-            <thead>
-              <tr>
-                <th>Superintendente</th><th>Unidade</th><th>Reg.</th><th>Meses</th>
-                <th>PEE Laudo</th><th>AAI</th><th>Novatos</th><th>Nec. AAI</th>
-                <th>Proc. SEI</th><th>MP</th><th>PAEE/Aval.</th><th>Projeto</th>
-                <th>Desreg. Sev.</th><th>Form. Prof.</th><th>Form. AAI</th><th>Novatos Flag</th><th>Encerr./Desist.</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${linhasTabela}
-              <tr class="total-row">
-                <td colspan="2">TOTAL GERAL</td>
-                <td>${totais.reg}</td><td>${meses.length}</td><td>${totais.laudo}</td>
-                <td>${totais.aai}</td><td>${totais.novatos}</td><td>${totais.nec_aai}</td>
-                <td>${totais.sei}</td><td>${totais.mp}</td><td>${totais.aval}</td>
-                <td>${totais.projeto}</td><td>${totais.desreg}</td><td>${totais.form_prof}</td>
-                <td>${totais.form_aai}</td><td>${totais.nov_flag}</td><td>${totais.desist}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>`;
+        '<div class="annual-summary mb-4">' +
+          '<div class="p-3 border-bottom" style="border-color:var(--line)!important"><b>Meses incluídos na base</b></div>' +
+          '<div class="table-responsive">' +
+            '<table class="table align-middle mb-0">' +
+              '<thead><tr><th>Mês</th><th>Registros</th><th>Superintendentes</th><th>Unidades</th></tr></thead>' +
+              '<tbody>' +
+                linhasResumo +
+                '<tr class="fw-bold bg-light"><td>Total Geral</td><td>' + todos.length + '</td><td>' + totalSupersGeral + '</td><td>' + totalUnidadesGeral + '</td></tr>' +
+              '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</div>' +
 
-      document.getElementById('footerInfo').textContent =
-        `Consolidado · ${meses.length} meses · ${filtrados.length} registros exibidos.`;
+        '<div class="consolidated-table table-responsive">' +
+          '<table class="table align-middle">' +
+            '<thead>' +
+              '<tr>' +
+                '<th>Superintendente</th><th>Unidade</th><th>Reg.</th><th>Meses</th>' +
+                '<th>PEE Laudo</th><th>AAI</th><th>Novatos</th><th>Nec. AAI</th>' +
+                '<th>Proc. SEI</th><th>MP</th><th>PAEE/Aval.</th><th>Projeto</th>' +
+                '<th>Desreg. Sev.</th><th>Form. Prof.</th><th>Form. AAI</th><th>Novatos Flag</th><th>Encerr./Desist.</th>' +
+              '</tr>' +
+            '</thead>' +
+            '<tbody>' +
+              linhasTabela +
+              '<tr class="total-row">' +
+                '<td colspan="2">TOTAL GERAL</td>' +
+                '<td>' + totais.reg + '</td><td>' + meses.length + '</td><td>' + totais.laudo + '</td>' +
+                '<td>' + totais.aai + '</td><td>' + totais.novatos + '</td><td>' + totais.nec_aai + '</td>' +
+                '<td>' + totais.sei + '</td><td>' + totais.mp + '</td><td>' + totais.aval + '</td>' +
+                '<td>' + totais.projeto + '</td><td>' + totais.desreg + '</td><td>' + totais.form_prof + '</td>' +
+                '<td>' + totais.form_aai + '</td><td>' + totais.nov_flag + '</td><td>' + totais.desist + '</td>' +
+              '</tr>' +
+            '</tbody>' +
+          '</table>' +
+        '</div>';
+
+      document.getElementById("footerInfo").textContent =
+        "Consolidado · " + meses.length + " meses · " + filtrados.length + " registros exibidos.";
     }
 
     function renderMesIndividual(mes) {
       monthRecordsCache = filtrarRegistros(BASE_DATA[mes] || []);
       const porSuper = new Map();
 
-      monthRecordsCache.forEach((r, idx) => {
+      monthRecordsCache.forEach(function (r, idx) {
         if (!porSuper.has(r.superintendente)) porSuper.set(r.superintendente, []);
-        porSuper.get(r.superintendente).push({ ...r, _cacheIdx: idx });
+        porSuper.get(r.superintendente).push(Object.assign({}, r, { _cacheIdx: idx }));
       });
 
-      const supersOrdenados = Array.from(porSuper.entries()).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
+      const supersOrdenados = Array.from(porSuper.entries()).sort(function (a, b) {
+        return String(a[0]).localeCompare(String(b[0]), "pt-BR");
+      });
 
-      let cardsHtml = '';
-      supersOrdenados.forEach(([sup, unidades]) => {
-        const unitsHtml = unidades.map(u => {
+      let cardsHtml = "";
+      supersOrdenados.forEach(function (entry) {
+        const sup = entry[0];
+        const unidades = entry[1];
+        const unitsHtml = unidades.map(function (u) {
           const pills = [];
-          if (u.laudo) pills.push(`<span class="pill neutral">${u.laudo} PEE laudo</span>`);
-          if (u.aai_qtd) pills.push(`<span class="pill ok">${u.aai_qtd} AAI</span>`);
-          if (u.necessidade_aai) pills.push(`<span class="pill warn">Necessita AAI</span>`);
-          if (u.processo_sei) pills.push(`<span class="pill ok">SEI informado</span>`);
-          if (u.mp) pills.push(`<span class="pill bad">Notificação MP</span>`);
-          if (u.desreg) pills.push(`<span class="pill bad">Desregulação severa</span>`);
-          if (u.projeto) pills.push(`<span class="pill ok">Projeto ativo</span>`);
-          if (u.form_aai) pills.push(`<span class="pill ok">Formação AAI</span>`);
-          if (u.desistencia_aai) pills.push(`<span class="pill warn">Encerr./Desist. AAI</span>`);
+          if (u.laudo) pills.push('<span class="pill neutral">' + u.laudo + ' PEE laudo</span>');
+          if (u.aai_qtd) pills.push('<span class="pill ok">' + u.aai_qtd + ' AAI</span>');
+          if (u.necessidade_aai) pills.push('<span class="pill warn">Necessita AAI</span>');
+          if (u.processo_sei) pills.push('<span class="pill ok">SEI informado</span>');
+          if (u.mp) pills.push('<span class="pill bad">Notificação MP</span>');
+          if (u.desreg) pills.push('<span class="pill bad">Desregulação severa</span>');
+          if (u.projeto) pills.push('<span class="pill ok">Projeto ativo</span>');
+          if (u.form_aai) pills.push('<span class="pill ok">Formação AAI</span>');
+          if (u.desistencia_aai) pills.push('<span class="pill warn">Encerr./Desist. AAI</span>');
 
-          return `
-            <div class="unit" onclick="abrirModalRegistro(${u._cacheIdx})">
-              <div class="fw-bold text-dark">${escapeHtml(u.unidade)}</div>
-              <div class="small text-secondary">${escapeHtml(u.timestamp)}</div>
-              <div class="mt-1">${pills.join('')}</div>
-            </div>`;
-        }).join('');
+          return (
+            '<div class="unit" onclick="abrirModalRegistro(' + u._cacheIdx + ')">' +
+              '<div class="fw-bold text-dark">' + escapeHtml(u.unidade) + '</div>' +
+              '<div class="small text-secondary">' + escapeHtml(u.timestamp) + '</div>' +
+              '<div class="mt-1">' + pills.join("") + '</div>' +
+            '</div>'
+          );
+        }).join("");
 
-        cardsHtml += `
-          <div class="col-12 col-md-6 col-xl-4">
-            <div class="super">
-              <div class="super-head">
-                <div class="name">${escapeHtml(sup)}</div>
-                <div class="meta">${unidades.length} unidade(s) acompanhada(s)</div>
-              </div>
-              <div class="unit-list">${unitsHtml}</div>
-            </div>
-          </div>`;
+        cardsHtml +=
+          '<div class="col-12 col-md-6 col-xl-4">' +
+            '<div class="super">' +
+              '<div class="super-head">' +
+                '<div class="name">' + escapeHtml(sup) + '</div>' +
+                '<div class="meta">' + unidades.length + ' unidade(s) acompanhada(s)</div>' +
+              '</div>' +
+              '<div class="unit-list">' + unitsHtml + '</div>' +
+            '</div>' +
+          '</div>';
       });
 
-      document.getElementById('app').innerHTML = `
-        <div class="row g-3 mb-4">
-          <div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-clipboard-check"></i><div class="num">${monthRecordsCache.length}</div><div class="lbl">Registros no mês</div></div></div>
-          <div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-person-workspace"></i><div class="num">${supersOrdenados.length}</div><div class="lbl">Superintendentes</div></div></div>
-          <div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-exclamation-triangle"></i><div class="num">${monthRecordsCache.filter(r=>r.mp).length}</div><div class="lbl">Casos MP</div></div></div>
-          <div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-activity"></i><div class="num">${monthRecordsCache.filter(r=>r.desreg).length}</div><div class="lbl">Desregulação severa</div></div></div>
-        </div>
+      const totalMp = monthRecordsCache.filter(function (r) { return r.mp; }).length;
+      const totalDesreg = monthRecordsCache.filter(function (r) { return r.desreg; }).length;
 
-        <div class="search d-flex align-items-center gap-2 mb-4">
-          <i class="bi bi-search text-secondary"></i>
-          <input id="q" placeholder="Filtrar superintendente ou escola em ${escapeHtml(mes)}..." oninput="setSearch(this.value)" value="${escapeHtml(searchQuery)}">
-        </div>
+      document.getElementById("app").innerHTML =
+        '<div class="row g-3 mb-4">' +
+          '<div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-clipboard-check"></i><div class="num">' + monthRecordsCache.length + '</div><div class="lbl">Registros no mês</div></div></div>' +
+          '<div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-person-workspace"></i><div class="num">' + supersOrdenados.length + '</div><div class="lbl">Superintendentes</div></div></div>' +
+          '<div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-exclamation-triangle"></i><div class="num">' + totalMp + '</div><div class="lbl">Casos MP</div></div></div>' +
+          '<div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-activity"></i><div class="num">' + totalDesreg + '</div><div class="lbl">Desregulação severa</div></div></div>' +
+        '</div>' +
 
-        <div class="row g-3">${cardsHtml}</div>`;
+        '<div class="search d-flex align-items-center gap-2 mb-4">' +
+          '<i class="bi bi-search text-secondary"></i>' +
+          '<input id="q" placeholder="Filtrar superintendente ou escola em ' + escapeHtml(mes) + '..." oninput="setSearch(this.value)" value="' + escapeHtml(searchQuery) + '">' +
+        '</div>' +
 
-      document.getElementById('footerInfo').textContent = `${mes} · ${monthRecordsCache.length} registros exibidos.`;
+        '<div class="row g-3">' + cardsHtml + '</div>';
+
+      document.getElementById("footerInfo").textContent = mes + " · " + monthRecordsCache.length + " registros exibidos.";
     }
 
     function abrirModalConsolidado(idx) {
       const g = consolidatedCache[idx];
       if (!g) return;
-      document.getElementById('modalSub').textContent = `Superintendente: ${g.superintendente}`;
-      document.getElementById('title').textContent = `${g.unidade} (${g.registros.length} registros)`;
+      document.getElementById("modalSub").textContent = "Superintendente: " + g.superintendente;
+      document.getElementById("title").textContent = g.unidade + " (" + g.registros.length + " registros)";
 
-      const html = g.registros.map(r => {
+      const html = g.registros.map(function (r) {
         const camposHtml = Object.entries(r.campos || {})
-          .filter(([k, v]) => v && !/CARIMBO|SUPERINTENDENTE|UNIDADE DE ENSINO|ENDEREÇO DE E-MAIL/i.test(k))
-          .map(([k, v]) => `
-            <div class="col-12 col-md-6">
-              <div class="detail">
-                <div class="label">${escapeHtml(k)}</div>
-                <div class="value">${escapeHtml(v)}</div>
-              </div>
-            </div>`).join('');
+          .filter(function (entry) {
+            return entry[1] && !/CARIMBO|SUPERINTENDENTE|UNIDADE DE ENSINO|ENDEREÇO DE E-MAIL/i.test(entry[0]);
+          })
+          .map(function (entry) {
+            return (
+              '<div class="col-12 col-md-6">' +
+                '<div class="detail">' +
+                  '<div class="label">' + escapeHtml(entry[0]) + '</div>' +
+                  '<div class="value">' + escapeHtml(entry[1]) + '</div>' +
+                '</div>' +
+              '</div>'
+            );
+          }).join("");
 
-        return `
-          <div class="annual-record">
-            <div class="d-flex justify-content-between align-items-center mb-2">
-              <span class="annual-month">${escapeHtml(r.mes)}</span>
-              <span class="small text-secondary">${escapeHtml(r.timestamp)}</span>
-            </div>
-            <div class="row g-2">${camposHtml}</div>
-          </div>`;
-      }).join('');
+        return (
+          '<div class="annual-record">' +
+            '<div class="d-flex justify-content-between align-items-center mb-2">' +
+              '<span class="annual-month">' + escapeHtml(r.mes) + '</span>' +
+              '<span class="small text-secondary">' + escapeHtml(r.timestamp) + '</span>' +
+            '</div>' +
+            '<div class="row g-2">' + camposHtml + '</div>' +
+          '</div>'
+        );
+      }).join("");
 
-      document.getElementById('body').innerHTML = html;
+      document.getElementById("body").innerHTML = html;
       bsModal.show();
     }
 
     function abrirModalRegistro(idx) {
       const r = monthRecordsCache[idx];
       if (!r) return;
-      document.getElementById('modalSub').textContent = `${r.mes} · ${r.superintendente}`;
-      document.getElementById('title').textContent = r.unidade;
+      document.getElementById("modalSub").textContent = r.mes + " · " + r.superintendente;
+      document.getElementById("title").textContent = r.unidade;
 
       const camposHtml = Object.entries(r.campos || {})
-        .filter(([k, v]) => v && !/CARIMBO|SUPERINTENDENTE|UNIDADE DE ENSINO|ENDEREÇO DE E-MAIL/i.test(k))
-        .map(([k, v]) => `
-          <div class="col-12 col-md-6">
-            <div class="detail">
-              <div class="label">${escapeHtml(k)}</div>
-              <div class="value">${escapeHtml(v)}</div>
-            </div>
-          </div>`).join('');
+        .filter(function (entry) {
+          return entry[1] && !/CARIMBO|SUPERINTENDENTE|UNIDADE DE ENSINO|ENDEREÇO DE E-MAIL/i.test(entry[0]);
+        })
+        .map(function (entry) {
+          return (
+            '<div class="col-12 col-md-6">' +
+              '<div class="detail">' +
+                '<div class="label">' + escapeHtml(entry[0]) + '</div>' +
+                '<div class="value">' + escapeHtml(entry[1]) + '</div>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join("");
 
-      document.getElementById('body').innerHTML = `<div class="row g-2">${camposHtml}</div>`;
+      document.getElementById("body").innerHTML = '<div class="row g-2">' + camposHtml + '</div>';
       bsModal.show();
     }
 
     function escapeHtml(str) {
-      return String(str ?? '')
-        .replace(/&/g, '&')
-        .replace(/</g, '<')
-        .replace(/>/g, '>')
-        .replace(/"/g, '"')
-        .replace(/'/g, ''');
+      return String(str == null ? "" : str)
+        .replace(/&/g, "&")
+        .replace(/</g, "<")
+        .replace(/>/g, ">")
+        .replace(/"/g, """)
+        .replace(/'/g, "'");
     }
+
+    document.getElementById("syncBtn").addEventListener("click", function () {
+      carregarDados(true);
+    });
 
     carregarDados(false);
   </script>
