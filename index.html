@@ -114,12 +114,13 @@
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
   <script>
     // COLE AQUI A URL DE IMPLANTAÇÃO DO APPS SCRIPT (/exec)
-    const WEB_APP_URL = 'COLE_AQUI_A_URL_DO_WEB_APP_APPS_SCRIPT';
+    const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbzMpE4GM41dFba-ru0r0LN_2JfL4DygsIZtYKCZDF1ox-zZTyVDC34zuvTbYKhDzcELoA/exec';
 
     let BASE_DATA = {};
     let currentMonth = 'Consolidado';
     let searchQuery = '';
     let consolidatedCache = [];
+    let monthRecordsCache = [];
     const bsModal = new bootstrap.Modal(document.getElementById('modal'));
 
     const ORDEM_MESES = {
@@ -127,6 +128,52 @@
       'Maio': 5, 'Junho': 6, 'Julho': 7, 'Agosto': 8,
       'Setembro': 9, 'Outubro': 10, 'Novembro': 11, 'Dezembro': 12
     };
+
+    const NOMES_MESES_PT = [
+      '', 'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+      'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+    ];
+
+    const MESES_INGLES = {
+      'Jan': 1, 'Feb': 2, 'Mar': 3, 'Apr': 4, 'May': 5, 'Jun': 6,
+      'Jul': 7, 'Aug': 8, 'Sep': 9, 'Oct': 10, 'Nov': 11, 'Dec': 12
+    };
+
+    function normalizarMesFront(mesRaw) {
+      const s = String(mesRaw || '').trim();
+      const matchEn = s.match(/^[A-Za-z]{3}\s+([A-Za-z]{3})\s+\d{1,2}\s+(\d{4})/);
+      if (matchEn && MESES_INGLES[matchEn[1]]) {
+        return `${NOMES_MESES_PT[MESES_INGLES[matchEn[1]]]} ${matchEn[2]}`;
+      }
+      return s;
+    }
+
+    function formatarTimestampFront(tsRaw) {
+      const s = String(tsRaw || '').trim();
+      const matchEn = s.match(/^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})\s+(\d{2}:\d{2})/);
+      if (matchEn && MESES_INGLES[matchEn[1]]) {
+        const mes = String(MESES_INGLES[matchEn[1]]).padStart(2, '0');
+        const dia = String(matchEn[2]).padStart(2, '0');
+        return `${dia}/${mes}/${matchEn[3]} ${matchEn[4]}`;
+      }
+      return s;
+    }
+
+    function normalizarPayloadMeses(mesesObj) {
+      const limpo = {};
+      Object.entries(mesesObj || {}).forEach(([chaveMes, lista]) => {
+        const mesNorm = normalizarMesFront(chaveMes);
+        if (!limpo[mesNorm]) limpo[mesNorm] = [];
+        (lista || []).forEach(item => {
+          limpo[mesNorm].push({
+            ...item,
+            mes: normalizarMesFront(item.mes || mesNorm),
+            timestamp: formatarTimestampFront(item.timestamp)
+          });
+        });
+      });
+      return limpo;
+    }
 
     function pesoMes(nomeMes) {
       const [m, ano] = nomeMes.split(' ');
@@ -140,29 +187,45 @@
       btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Sincronizando...';
 
       try {
+        if (!WEB_APP_URL || WEB_APP_URL.includes('COLE_AQUI')) {
+          throw new Error('A constante WEB_APP_URL ainda não foi preenchida no index.html.');
+        }
+
         const url = forcarReleitura ? `${WEB_APP_URL}?refresh=1` : WEB_APP_URL;
-        const resp = await fetch(url);
-        const json = await resp.json();
+        const resp = await fetch(url, { redirect: 'follow' });
+        const texto = await resp.text();
+
+        let json;
+        try {
+          json = JSON.parse(texto);
+        } catch (parseErr) {
+          throw new Error('O Apps Script retornou HTML em vez de JSON (verifique se a URL termina em /exec e se o acesso está como "Qualquer pessoa").');
+        }
 
         if (json.status === 'ok' && json.meses) {
-          BASE_DATA = json.meses;
-          localStorage.setItem('cache_inclusiva_2026', JSON.stringify(json));
+          BASE_DATA = normalizarPayloadMeses(json.meses);
+          localStorage.setItem('cache_inclusiva_2026_v2', JSON.stringify({
+            atualizado_em: json.atualizado_em,
+            meses: BASE_DATA
+          }));
           statusEl.textContent = `Sincronizado com Google Drive em ${json.atualizado_em}`;
           renderTabs();
           renderApp();
+        } else {
+          throw new Error(json.message || 'Resposta inesperada do Apps Script.');
         }
       } catch (err) {
-        const cache = localStorage.getItem('cache_inclusiva_2026');
+        const cache = localStorage.getItem('cache_inclusiva_2026_v2');
         if (cache) {
           const parsed = JSON.parse(cache);
-          BASE_DATA = parsed.meses || {};
-          statusEl.textContent = `Exibindo cópia local (${parsed.atualizado_em}) · Verifique a conexão`;
+          BASE_DATA = normalizarPayloadMeses(parsed.meses || {});
+          statusEl.textContent = `Exibindo cópia local (${parsed.atualizado_em}) · Falha na atualização`;
           renderTabs();
           renderApp();
         } else {
           document.getElementById('app').innerHTML = `
             <div class="alert alert-warning rounded-4">
-              Não foi possível conectar ao Apps Script. Verifique se a <b>WEB_APP_URL</b> está configurada e publicada como <i>Qualquer pessoa</i>.
+              <b>Erro de conexão com o Apps Script:</b> ${escapeHtml(err.message)}
             </div>`;
         }
       } finally {
@@ -188,8 +251,8 @@
       meses.forEach(m => {
         html += `
           <li class="nav-item">
-            <button class="nav-link tab ${currentMonth === m ? 'active' : ''}" onclick="setMonth('${m}')">
-              <i class="bi bi-calendar3 me-1"></i>${m}
+            <button class="nav-link tab ${currentMonth === m ? 'active' : ''}" onclick="setMonth('${escapeHtml(m)}')">
+              <i class="bi bi-calendar3 me-1"></i>${escapeHtml(m)}
             </button>
           </li>`;
       });
@@ -236,22 +299,20 @@
       const somaAAI = filtrados.reduce((s, r) => s + (r.aai_qtd || 0), 0);
       const somaNovatos = filtrados.reduce((s, r) => s + (r.novatos_qtd || 0), 0);
 
-      // Resumo por mês
       let linhasResumo = '';
       meses.forEach(m => {
         const regM = BASE_DATA[m] || [];
         const supM = new Set(regM.map(r => r.superintendente.toLowerCase())).size;
         const uniM = new Set(regM.map(r => r.unidade.toLowerCase())).size;
         linhasResumo += `
-          <tr style="cursor:pointer" onclick="setMonth('${m}')">
-            <td><span class="annual-month">${m}</span></td>
+          <tr style="cursor:pointer" onclick="setMonth('${escapeHtml(m)}')">
+            <td><span class="annual-month">${escapeHtml(m)}</span></td>
             <td><b>${regM.length}</b></td>
             <td>${supM}</td>
             <td>${uniM}</td>
           </tr>`;
       });
 
-      // Agrupamento por Superintendente + Unidade
       const mapa = new Map();
       filtrados.forEach(r => {
         const chave = `${r.superintendente.toLowerCase()}||${r.unidade.toLowerCase()}`;
@@ -392,12 +453,12 @@
     }
 
     function renderMesIndividual(mes) {
-      const lista = filtrarRegistros(BASE_DATA[mes] || []);
+      monthRecordsCache = filtrarRegistros(BASE_DATA[mes] || []);
       const porSuper = new Map();
 
-      lista.forEach((r, idx) => {
+      monthRecordsCache.forEach((r, idx) => {
         if (!porSuper.has(r.superintendente)) porSuper.set(r.superintendente, []);
-        porSuper.get(r.superintendente).push({ ...r, _idx: idx });
+        porSuper.get(r.superintendente).push({ ...r, _cacheIdx: idx });
       });
 
       const supersOrdenados = Array.from(porSuper.entries()).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
@@ -417,7 +478,7 @@
           if (u.desistencia_aai) pills.push(`<span class="pill warn">Encerr./Desist. AAI</span>`);
 
           return `
-            <div class="unit" onclick='abrirModalRegistro(${JSON.stringify(u).replace(/'/g, "'")})'>
+            <div class="unit" onclick="abrirModalRegistro(${u._cacheIdx})">
               <div class="fw-bold text-dark">${escapeHtml(u.unidade)}</div>
               <div class="small text-secondary">${escapeHtml(u.timestamp)}</div>
               <div class="mt-1">${pills.join('')}</div>
@@ -438,20 +499,20 @@
 
       document.getElementById('app').innerHTML = `
         <div class="row g-3 mb-4">
-          <div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-clipboard-check"></i><div class="num">${lista.length}</div><div class="lbl">Registros no mês</div></div></div>
+          <div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-clipboard-check"></i><div class="num">${monthRecordsCache.length}</div><div class="lbl">Registros no mês</div></div></div>
           <div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-person-workspace"></i><div class="num">${supersOrdenados.length}</div><div class="lbl">Superintendentes</div></div></div>
-          <div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-exclamation-triangle"></i><div class="num">${lista.filter(r=>r.mp).length}</div><div class="lbl">Casos MP</div></div></div>
-          <div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-activity"></i><div class="num">${lista.filter(r=>r.desreg).length}</div><div class="lbl">Desregulação severa</div></div></div>
+          <div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-exclamation-triangle"></i><div class="num">${monthRecordsCache.filter(r=>r.mp).length}</div><div class="lbl">Casos MP</div></div></div>
+          <div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-activity"></i><div class="num">${monthRecordsCache.filter(r=>r.desreg).length}</div><div class="lbl">Desregulação severa</div></div></div>
         </div>
 
         <div class="search d-flex align-items-center gap-2 mb-4">
           <i class="bi bi-search text-secondary"></i>
-          <input id="q" placeholder="Filtrar superintendente ou escola em ${mes}..." oninput="setSearch(this.value)" value="${escapeHtml(searchQuery)}">
+          <input id="q" placeholder="Filtrar superintendente ou escola em ${escapeHtml(mes)}..." oninput="setSearch(this.value)" value="${escapeHtml(searchQuery)}">
         </div>
 
         <div class="row g-3">${cardsHtml}</div>`;
 
-      document.getElementById('footerInfo').textContent = `${mes} · ${lista.length} registros exibidos.`;
+      document.getElementById('footerInfo').textContent = `${mes} · ${monthRecordsCache.length} registros exibidos.`;
     }
 
     function abrirModalConsolidado(idx) {
@@ -485,7 +546,9 @@
       bsModal.show();
     }
 
-    function abrirModalRegistro(r) {
+    function abrirModalRegistro(idx) {
+      const r = monthRecordsCache[idx];
+      if (!r) return;
       document.getElementById('modalSub').textContent = `${r.mes} · ${r.superintendente}`;
       document.getElementById('title').textContent = r.unidade;
 
@@ -508,7 +571,8 @@
         .replace(/&/g, '&')
         .replace(/</g, '<')
         .replace(/>/g, '>')
-        .replace(/"/g, '"');
+        .replace(/"/g, '"')
+        .replace(/'/g, ''');
     }
 
     carregarDados(false);
