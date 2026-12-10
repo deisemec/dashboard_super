@@ -51,6 +51,7 @@
     .value { font-size: 13.5px; font-weight: 600; margin-top: 4px; white-space: pre-wrap; }
     .annual-month { display: inline-block; padding: 4px 9px; border-radius: 999px; background: #edf4fb; color: var(--deep); font-size: 11px; font-weight: 800; }
     .annual-record { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin-bottom: 12px; }
+    .alias-note { font-size: 11px; color: #5c7084; margin-top: 2px; }
   </style>
 </head>
 <body>
@@ -112,7 +113,7 @@
     let currentMonth = "Consolidado";
     let searchQuery = "";
     let consolidatedCache = [];
-    let monthRecordsCache = [];
+    let monthUnitsCache = [];
     let bsModal = null;
 
     const ORDEM_MESES = {
@@ -146,6 +147,194 @@
         .replace(/\u0022/g, "\u0026quot;")
         .replace(/\u0027/g, "\u0026#39;");
     }
+
+    function removerAcentos(str) {
+      return String(str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    }
+
+    function levenshtein(a, b) {
+      if (a === b) return 0;
+      const m = a.length;
+      const n = b.length;
+      if (m === 0) return n;
+      if (n === 0) return m;
+      const dp = new Array(n + 1);
+      for (let j = 0; j <= n; j++) dp[j] = j;
+      for (let i = 1; i <= m; i++) {
+        let prev = dp[0];
+        dp[0] = i;
+        for (let j = 1; j <= n; j++) {
+          const temp = dp[j];
+          const cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1;
+          dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+          prev = temp;
+        }
+      }
+      return dp[n];
+    }
+
+    function similaridade(a, b) {
+      const maxLen = Math.max(a.length, b.length);
+      if (maxLen === 0) return 1;
+      return 1 - levenshtein(a, b) / maxLen;
+    }
+
+    /* ================= NORMALIZAÇÃO INTELIGENTE DE SUPERINTENDENTES ================= */
+
+    function normalizarChaveSuper(nome) {
+      let s = removerAcentos(String(nome || "")).toUpperCase();
+      s = s.replace(/[^A-Z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+      if (!s || /NO MOMENTO SEM|NAO INFORMADO|SEM SUPERINTENDENTE/.test(s)) {
+        return "NAO INFORMADO";
+      }
+      const stop = new Set(["DA", "DE", "DO", "DAS", "DOS", "E"]);
+      const tokens = s.split(" ").filter(function (t) { return t && !stop.has(t); });
+      return tokens.join(" ");
+    }
+
+    function supersSaoMesmaPessoa(chaveA, chaveB) {
+      if (chaveA === chaveB) return true;
+      if (chaveA === "NAO INFORMADO" || chaveB === "NAO INFORMADO") return false;
+      if (similaridade(chaveA, chaveB) >= 0.88) return true;
+
+      const tokA = chaveA.split(" ");
+      const tokB = chaveB.split(" ");
+      if (tokA[0] !== tokB[0]) return false;
+
+      // Caso um registro tenha apenas o primeiro nome ("LUCIANA" ou "LANA") ou primeiro + segundo ("IVA SUELLEN")
+      const menor = tokA.length <= tokB.length ? tokA : tokB;
+      const maior = tokA.length <= tokB.length ? tokB : tokA;
+      if (menor.length === 1 && menor[0].length >= 4) return true;
+      if (menor.length >= 2 && menor.every(function (t) { return maior.indexOf(t) !== -1; })) return true;
+
+      return false;
+    }
+
+    function escolherMelhorNomeSuper(listaNomes) {
+      const unicos = Array.from(new Set(listaNomes.map(function (n) {
+        return String(n || "").replace(/\s+/g, " ").replace(/\.+$/, "").trim();
+      }).filter(Boolean)));
+
+      unicos.sort(function (a, b) {
+        const invalA = /no momento sem|não informado/i.test(a) ? -100 : 0;
+        const invalB = /no momento sem|não informado/i.test(b) ? -100 : 0;
+        if (invalA !== invalB) return invalB - invalA;
+
+        const scoreA = a.length + (/[\u00C0-\u017F]/.test(a) ? 6 : 0) + (a !== a.toUpperCase() ? 4 : 0);
+        const scoreB = b.length + (/[\u00C0-\u017F]/.test(b) ? 6 : 0) + (b !== b.toUpperCase() ? 4 : 0);
+        return scoreB - scoreA;
+      });
+
+      return unicos[0] || "Não informado";
+    }
+
+    /* ================= NORMALIZAÇÃO E AGRUPAMENTO DE ESCOLAS / CMEIs ================= */
+
+    function normalizarNucleoEscola(nome) {
+      let s = removerAcentos(String(nome || "")).toUpperCase();
+      // Separa prefixos colados como EMRESIDENCIAL -> EM RESIDENCIAL
+      s = s.replace(/^(CMEI|EM|UE)([A-Z]{4,})/, "$1 $2");
+      s = s.replace(/[.,;:/\\()\-–—_"'`´]+/g, " ");
+      s = s.replace(/\s+/g, " ").trim();
+
+      // Remove prefixos institucionais repetidos no início
+      let mudou = true;
+      while (mudou) {
+        const antes = s;
+        s = s.replace(/^(C\s*M\s*E\s*I|E\s*M|U\s*E|ESCOLA\s+MUNICIPAL|ESCOLA|UNIDADE\s+ESCOLAR|CENTRO\s+MUNICIPAL\s+DE\s+EDUCACAO\s+INFANTIL|PROFESSORA|PROFESSOR|PROFA|PROF|DOUTORA|DOUTOR|DRA|DR)\b\s*/i, "").trim();
+        mudou = (s !== antes);
+      }
+
+      // Expande abreviações comuns em Teresina
+      const mapaAbrev = {
+        "RES": "RESIDENCIAL",
+        "PQ": "PARQUE",
+        "STA": "SANTA",
+        "STO": "SANTO",
+        "DEP": "DEPUTADO",
+        "VER": "VEREADOR",
+        "GOV": "GOVERNADOR",
+        "MIN": "MINISTRO",
+        "PRES": "PRESIDENTE",
+        "PE": "PADRE",
+        "PROF": "",
+        "PROFA": "",
+        "PROFESSOR": "",
+        "PROFESSORA": ""
+      };
+
+      const conectivos = new Set(["DA", "DE", "DO", "DAS", "DOS", "E"]);
+      const tokens = s.split(" ").map(function (t) {
+        return Object.prototype.hasOwnProperty.call(mapaAbrev, t) ? mapaAbrev[t] : t;
+      }).filter(function (t) {
+        return t && !conectivos.has(t);
+      });
+
+      return tokens.join(" ");
+    }
+
+    function extrairSufixoNumerico(nucleo) {
+      const m = nucleo.match(/\b(I|II|III|IV|V|VI|1|2|3|4|5|6)$/);
+      return m ? m[1] : "";
+    }
+
+    function escolasSaoMesmaUnidade(nucleoA, nucleoB) {
+      if (!nucleoA || !nucleoB) return false;
+      if (nucleoA === nucleoB) return true;
+
+      // Protege unidades numeradas distintas (ex: Vila Poty vs Vila Poty II, Angelim III vs Angelim IV)
+      const numA = extrairSufixoNumerico(nucleoA);
+      const numB = extrairSufixoNumerico(nucleoB);
+      if (numA !== numB) return false;
+
+      // 1. Alta similaridade por distância de edição (pega typos como "BOM JESUS WALL FERRAZ" vs "BOM JESUS WALL FERRZ")
+      if (nucleoA.length >= 6 && nucleoB.length >= 6 && similaridade(nucleoA, nucleoB) >= 0.84) {
+        return true;
+      }
+
+      const tokA = nucleoA.split(" ");
+      const tokB = nucleoB.split(" ");
+      const menor = tokA.length <= tokB.length ? tokA : tokB;
+      const maior = tokA.length <= tokB.length ? tokB : tokA;
+      const strMenor = menor.join(" ");
+      const strMaior = maior.join(" ");
+
+      // 2. Nome abreviado no final (ex: "BOM JESUS WALL" vs "BOM JESUS WALL FERRAZ", "EMERSON DE JESUS" vs "EMERSON DE JESUS E SILVA")
+      if (menor.length >= 2 && strMenor.length >= 12 && strMaior.indexOf(strMenor + " ") === 0) {
+        return true;
+      }
+
+      // 3. Sobrenome do meio omitido mantendo início e fim (ex: "RAMSES RAMOS" vs "RAMSES BAHURY RAMOS")
+      if (menor.length >= 2 && tokA[0] === tokB[0] && strMenor.length >= 10) {
+        const todosContidos = menor.every(function (t) { return maior.indexOf(t) !== -1; });
+        if (todosContidos) return true;
+      }
+
+      return false;
+    }
+
+    function escolherMelhorNomeEscola(listaNomes) {
+      const unicos = Array.from(new Set(listaNomes.map(function (n) {
+        return String(n || "").replace(/\s+/g, " ").replace(/\.+$/, "").trim();
+      }).filter(Boolean)));
+
+      unicos.sort(function (a, b) {
+        function pontuar(nome) {
+          let pts = nome.length;
+          if (/^(CMEI|Cmei|EM|E\.M\.|Escola Municipal)\b/.test(nome)) pts += 12;
+          if (/[\u00C0-\u017F]/.test(nome)) pts += 6; // Prefere com acentuação correta
+          if (nome !== nome.toUpperCase() && nome !== nome.toLowerCase()) pts += 4; // Prefere caixa mista
+          if (/^(CMEI|EM|UE)[A-Z]{4,}/.test(nome)) pts -= 15; // Penaliza prefixo colado sem espaço
+          if (/[bcdfghjklmnpqrstvwxyz]{4,}/i.test(nome)) pts -= 12; // Penaliza erro de digitação como "Ferrz"
+          return pts;
+        }
+        return pontuar(b) - pontuar(a);
+      });
+
+      return unicos[0] || "Unidade não informada";
+    }
+
+    /* ================= FORMATAÇÃO DE DATAS E CARREGAMENTO ================= */
 
     function normalizarMesFront(mesRaw) {
       const s = String(mesRaw == null ? "" : mesRaw).trim();
@@ -225,7 +414,7 @@
         if (json.status === "ok" && json.meses) {
           BASE_DATA = normalizarPayloadMeses(json.meses);
           try {
-            localStorage.setItem("cache_inclusiva_2026_v5", JSON.stringify({
+            localStorage.setItem("cache_inclusiva_2026_v6", JSON.stringify({
               atualizado_em: json.atualizado_em,
               meses: BASE_DATA
             }));
@@ -242,7 +431,7 @@
           ? "Tempo limite de 25 segundos esgotado ao aguardar resposta do Google Drive."
           : err.message;
 
-        const cache = localStorage.getItem("cache_inclusiva_2026_v5");
+        const cache = localStorage.getItem("cache_inclusiva_2026_v6");
         if (cache) {
           const parsed = JSON.parse(cache);
           BASE_DATA = normalizarPayloadMeses(parsed.meses || {});
@@ -295,7 +484,7 @@
     }
 
     function setSearch(val) {
-      searchQuery = String(val || "").trim().toLowerCase();
+      searchQuery = removerAcentos(String(val || "").trim().toLowerCase());
       renderApp();
       const inp = document.getElementById("q");
       if (inp) {
@@ -307,9 +496,101 @@
     function filtrarRegistros(lista) {
       if (!searchQuery) return lista;
       return lista.filter(function (r) {
-        return String(r.superintendente || "").toLowerCase().indexOf(searchQuery) !== -1 ||
-               String(r.unidade || "").toLowerCase().indexOf(searchQuery) !== -1;
+        const sup = removerAcentos(String(r.superintendente || "").toLowerCase());
+        const uni = removerAcentos(String(r.unidade || "").toLowerCase());
+        return sup.indexOf(searchQuery) !== -1 || uni.indexOf(searchQuery) !== -1;
       });
+    }
+
+    /* ================= AGRUPADOR DEDUPLICADO PARA CARTÕES ================= */
+
+    function agruparRegistrosDeduplicados(registros) {
+      const gruposSuper = [];
+
+      // Ordena registros mais recentes primeiro para que as chaves principais nasçam dos nomes mais atuais
+      const ordenados = registros.slice().sort(function (a, b) {
+        return pesoMes(b.mes) - pesoMes(a.mes);
+      });
+
+      ordenados.forEach(function (r) {
+        const chaveSup = normalizarChaveSuper(r.superintendente);
+        let supGrupo = gruposSuper.find(function (gs) {
+          return supersSaoMesmaPessoa(gs.chave, chaveSup);
+        });
+
+        if (!supGrupo) {
+          supGrupo = {
+            chave: chaveSup,
+            nomesBrutos: [],
+            unidades: [],
+            totalRegistros: 0
+          };
+          gruposSuper.push(supGrupo);
+        }
+        supGrupo.nomesBrutos.push(r.superintendente);
+        supGrupo.totalRegistros++;
+
+        const nucleoEsc = normalizarNucleoEscola(r.unidade);
+        let uniGrupo = supGrupo.unidades.find(function (ug) {
+          return escolasSaoMesmaUnidade(ug.nucleo, nucleoEsc);
+        });
+
+        if (!uniGrupo) {
+          uniGrupo = {
+            nucleo: nucleoEsc,
+            nomesBrutos: [],
+            registros: [],
+            mesesSet: new Set(),
+            laudo: 0, aai: 0, novatos: 0,
+            nec_aai: 0, sei: 0, mp: 0, aval: 0,
+            projeto: 0, desreg: 0, form_prof: 0, form_aai: 0, nov_flag: 0, desist: 0
+          };
+          supGrupo.unidades.push(uniGrupo);
+        }
+
+        // Atualiza o núcleo se o novo nome for mais completo (ex: "BOM JESUS WALL FERRAZ" substitui "BOM JESUS WALL")
+        if (nucleoEsc.length > uniGrupo.nucleo.length && !/[BCDFGHJKLMNPQRSTVWXYZ]{4,}/.test(nucleoEsc)) {
+          uniGrupo.nucleo = nucleoEsc;
+        }
+
+        uniGrupo.nomesBrutos.push(r.unidade);
+        uniGrupo.registros.push(r);
+        uniGrupo.mesesSet.add(r.mes);
+        uniGrupo.laudo += Number(r.laudo) || 0;
+        uniGrupo.aai += Number(r.aai_qtd) || 0;
+        uniGrupo.novatos += Number(r.novatos_qtd) || 0;
+        uniGrupo.nec_aai += Number(r.necessidade_aai) || 0;
+        uniGrupo.sei += Number(r.processo_sei) || 0;
+        uniGrupo.mp += Number(r.mp) || 0;
+        uniGrupo.aval += Number(r.aval_inserida) || 0;
+        uniGrupo.projeto += Number(r.projeto) || 0;
+        uniGrupo.desreg += Number(r.desreg) || 0;
+        uniGrupo.form_prof += Number(r.form_prof) || 0;
+        uniGrupo.form_aai += Number(r.form_aai) || 0;
+        uniGrupo.nov_flag += Number(r.novatos_flag) || 0;
+        uniGrupo.desist += Number(r.desistencia_aai) || 0;
+      });
+
+      gruposSuper.forEach(function (gs) {
+        gs.superintendente = escolherMelhorNomeSuper(gs.nomesBrutos);
+        gs.unidades.forEach(function (ug) {
+          ug.superintendente = gs.superintendente;
+          ug.unidade = escolherMelhorNomeEscola(ug.nomesBrutos);
+          ug.variacoes = Array.from(new Set(ug.nomesBrutos.map(function (n) {
+            return String(n || "").replace(/\s+/g, " ").trim();
+          }).filter(Boolean)));
+          ug.registros.sort(function (a, b) { return pesoMes(b.mes) - pesoMes(a.mes); });
+        });
+        gs.unidades.sort(function (a, b) {
+          return String(a.unidade).localeCompare(String(b.unidade), "pt-BR");
+        });
+      });
+
+      gruposSuper.sort(function (a, b) {
+        return String(a.superintendente).localeCompare(String(b.superintendente), "pt-BR");
+      });
+
+      return gruposSuper;
     }
 
     function renderApp() {
@@ -327,70 +608,25 @@
       }, []);
       const filtrados = filtrarRegistros(todos);
 
-      const supersUnicos = new Set(filtrados.map(function (r) { return String(r.superintendente || "").toLowerCase(); }));
-      const unidadesUnicas = new Set(filtrados.map(function (r) { return String(r.unidade || "").toLowerCase(); }));
+      const gruposSuper = agruparRegistrosDeduplicados(filtrados);
+      consolidatedCache = [];
+
+      let totalUnidadesUnicas = 0;
+      gruposSuper.forEach(function (gs) {
+        totalUnidadesUnicas += gs.unidades.length;
+        gs.unidades.forEach(function (ug) {
+          ug._cacheIdx = consolidatedCache.length;
+          consolidatedCache.push(ug);
+        });
+      });
+
       const somaLaudo = filtrados.reduce(function (s, r) { return s + (Number(r.laudo) || 0); }, 0);
       const somaAAI = filtrados.reduce(function (s, r) { return s + (Number(r.aai_qtd) || 0); }, 0);
       const somaNovatos = filtrados.reduce(function (s, r) { return s + (Number(r.novatos_qtd) || 0); }, 0);
 
-      // Agrupa por Superintendente + Unidade de Ensino
-      const mapaUnidades = new Map();
-      filtrados.forEach(function (r) {
-        const chave = String(r.superintendente || "").toLowerCase() + "||" + String(r.unidade || "").toLowerCase();
-        if (!mapaUnidades.has(chave)) {
-          mapaUnidades.set(chave, {
-            superintendente: r.superintendente,
-            unidade: r.unidade,
-            registros: [],
-            mesesSet: new Set(),
-            laudo: 0, aai: 0, novatos: 0,
-            nec_aai: 0, sei: 0, mp: 0, aval: 0,
-            projeto: 0, desreg: 0, form_prof: 0, form_aai: 0, nov_flag: 0, desist: 0
-          });
-        }
-        const g = mapaUnidades.get(chave);
-        g.registros.push(r);
-        g.mesesSet.add(r.mes);
-        g.laudo += Number(r.laudo) || 0;
-        g.aai += Number(r.aai_qtd) || 0;
-        g.novatos += Number(r.novatos_qtd) || 0;
-        g.nec_aai += Number(r.necessidade_aai) || 0;
-        g.sei += Number(r.processo_sei) || 0;
-        g.mp += Number(r.mp) || 0;
-        g.aval += Number(r.aval_inserida) || 0;
-        g.projeto += Number(r.projeto) || 0;
-        g.desreg += Number(r.desreg) || 0;
-        g.form_prof += Number(r.form_prof) || 0;
-        g.form_aai += Number(r.form_aai) || 0;
-        g.nov_flag += Number(r.novatos_flag) || 0;
-        g.desist += Number(r.desistencia_aai) || 0;
-      });
-
-      consolidatedCache = Array.from(mapaUnidades.values()).sort(function (a, b) {
-        return String(a.superintendente).localeCompare(String(b.superintendente), "pt-BR") ||
-               String(a.unidade).localeCompare(String(b.unidade), "pt-BR");
-      });
-
-      // Agrupa as unidades consolidadas por Superintendente (mesmo visual das abas mensais)
-      const porSuper = new Map();
-      consolidatedCache.forEach(function (g, idx) {
-        g.registros.sort(function (a, b) { return pesoMes(b.mes) - pesoMes(a.mes); });
-        g._cacheIdx = idx;
-        if (!porSuper.has(g.superintendente)) porSuper.set(g.superintendente, []);
-        porSuper.get(g.superintendente).push(g);
-      });
-
-      const supersOrdenados = Array.from(porSuper.entries()).sort(function (a, b) {
-        return String(a[0]).localeCompare(String(b[0]), "pt-BR");
-      });
-
       let cardsHtml = "";
-      supersOrdenados.forEach(function (entry) {
-        const sup = entry[0];
-        const unidades = entry[1];
-        const totalRegSuper = unidades.reduce(function (acc, u) { return acc + u.registros.length; }, 0);
-
-        const unitsHtml = unidades.map(function (g) {
+      gruposSuper.forEach(function (gs) {
+        const unitsHtml = gs.unidades.map(function (g) {
           const mesesLista = Array.from(g.mesesSet)
             .sort(function (a, b) { return pesoMes(b) - pesoMes(a); })
             .map(function (m) { return m.replace(" 2026", ""); })
@@ -421,8 +657,8 @@
           '<div class="col-12 col-md-6 col-xl-4">' +
             '<div class="super">' +
               '<div class="super-head">' +
-                '<div class="name">' + escapeHtml(sup) + '</div>' +
-                '<div class="meta">' + unidades.length + ' unidade(s) · ' + totalRegSuper + ' registro(s)</div>' +
+                '<div class="name">' + escapeHtml(gs.superintendente) + '</div>' +
+                '<div class="meta">' + gs.unidades.length + ' unidade(s) · ' + gs.totalRegistros + ' registro(s)</div>' +
               '</div>' +
               '<div class="unit-list">' + unitsHtml + '</div>' +
             '</div>' +
@@ -437,8 +673,8 @@
         '<div class="row g-3 mb-4">' +
           '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-database"></i><div class="num">' + filtrados.length + '</div><div class="lbl">Registros somados</div></div></div>' +
           '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-calendar3"></i><div class="num">' + meses.length + '</div><div class="lbl">Meses integrados</div></div></div>' +
-          '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-person-workspace"></i><div class="num">' + supersUnicos.size + '</div><div class="lbl">Superintendentes</div></div></div>' +
-          '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-buildings"></i><div class="num">' + unidadesUnicas.size + '</div><div class="lbl">Unidades únicas</div></div></div>' +
+          '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-person-workspace"></i><div class="num">' + gruposSuper.length + '</div><div class="lbl">Superintendentes</div></div></div>' +
+          '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-buildings"></i><div class="num">' + totalUnidadesUnicas + '</div><div class="lbl">Unidades únicas</div></div></div>' +
           '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-person-badge"></i><div class="num">' + somaLaudo + '</div><div class="lbl">PEE com laudo</div></div></div>' +
           '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-people"></i><div class="num">' + somaAAI + '</div><div class="lbl">AAI · soma</div></div></div>' +
           '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-person-plus"></i><div class="num">' + somaNovatos + '</div><div class="lbl">Novatos identif.</div></div></div>' +
@@ -452,42 +688,43 @@
         '<div class="row g-3">' + cardsHtml + '</div>';
 
       document.getElementById("footerInfo").textContent =
-        "Consolidado · " + meses.length + " meses · " + filtrados.length + " registros exibidos.";
+        "Consolidado · " + meses.length + " meses · " + totalUnidadesUnicas + " escolas únicas (" + filtrados.length + " registros).";
     }
 
     function renderMesIndividual(mes) {
-      monthRecordsCache = filtrarRegistros(BASE_DATA[mes] || []);
-      const porSuper = new Map();
+      const filtrados = filtrarRegistros(BASE_DATA[mes] || []);
+      const gruposSuper = agruparRegistrosDeduplicados(filtrados);
+      monthUnitsCache = [];
 
-      monthRecordsCache.forEach(function (r, idx) {
-        if (!porSuper.has(r.superintendente)) porSuper.set(r.superintendente, []);
-        porSuper.get(r.superintendente).push(Object.assign({}, r, { _cacheIdx: idx }));
-      });
-
-      const supersOrdenados = Array.from(porSuper.entries()).sort(function (a, b) {
-        return String(a[0]).localeCompare(String(b[0]), "pt-BR");
+      let totalUnidadesMes = 0;
+      gruposSuper.forEach(function (gs) {
+        totalUnidadesMes += gs.unidades.length;
+        gs.unidades.forEach(function (ug) {
+          ug._cacheIdx = monthUnitsCache.length;
+          monthUnitsCache.push(ug);
+        });
       });
 
       let cardsHtml = "";
-      supersOrdenados.forEach(function (entry) {
-        const sup = entry[0];
-        const unidades = entry[1];
-        const unitsHtml = unidades.map(function (u) {
+      gruposSuper.forEach(function (gs) {
+        const unitsHtml = gs.unidades.map(function (u) {
           const pills = [];
+          if (u.registros.length > 1) pills.push('<span class="pill neutral">' + u.registros.length + ' reg.</span>');
           if (u.laudo) pills.push('<span class="pill neutral">' + u.laudo + ' PEE laudo</span>');
-          if (u.aai_qtd) pills.push('<span class="pill ok">' + u.aai_qtd + ' AAI</span>');
-          if (u.necessidade_aai) pills.push('<span class="pill warn">Necessita AAI</span>');
-          if (u.processo_sei) pills.push('<span class="pill ok">SEI informado</span>');
+          if (u.aai) pills.push('<span class="pill ok">' + u.aai + ' AAI</span>');
+          if (u.nec_aai) pills.push('<span class="pill warn">Necessita AAI</span>');
+          if (u.sei) pills.push('<span class="pill ok">SEI informado</span>');
           if (u.mp) pills.push('<span class="pill bad">Notificação MP</span>');
           if (u.desreg) pills.push('<span class="pill bad">Desregulação severa</span>');
           if (u.projeto) pills.push('<span class="pill ok">Projeto ativo</span>');
           if (u.form_aai) pills.push('<span class="pill ok">Formação AAI</span>');
-          if (u.desistencia_aai) pills.push('<span class="pill warn">Encerr./Desist. AAI</span>');
+          if (u.desist) pills.push('<span class="pill warn">Encerr./Desist. AAI</span>');
 
+          const ultimoTs = u.registros[0] ? u.registros[0].timestamp : "";
           return (
-            '<div class="unit" onclick="abrirModalRegistro(' + u._cacheIdx + ')">' +
+            '<div class="unit" onclick="abrirModalMes(' + u._cacheIdx + ')">' +
               '<div class="fw-bold text-dark">' + escapeHtml(u.unidade) + '</div>' +
-              '<div class="small text-secondary">' + escapeHtml(u.timestamp) + '</div>' +
+              '<div class="small text-secondary">' + escapeHtml(ultimoTs) + '</div>' +
               '<div class="mt-1">' + pills.join("") + '</div>' +
             '</div>'
           );
@@ -497,21 +734,21 @@
           '<div class="col-12 col-md-6 col-xl-4">' +
             '<div class="super">' +
               '<div class="super-head">' +
-                '<div class="name">' + escapeHtml(sup) + '</div>' +
-                '<div class="meta">' + unidades.length + ' unidade(s) acompanhada(s)</div>' +
+                '<div class="name">' + escapeHtml(gs.superintendente) + '</div>' +
+                '<div class="meta">' + gs.unidades.length + ' unidade(s) acompanhada(s)</div>' +
               '</div>' +
               '<div class="unit-list">' + unitsHtml + '</div>' +
             '</div>' +
           '</div>';
       });
 
-      const totalMp = monthRecordsCache.filter(function (r) { return r.mp; }).length;
-      const totalDesreg = monthRecordsCache.filter(function (r) { return r.desreg; }).length;
+      const totalMp = filtrados.filter(function (r) { return r.mp; }).length;
+      const totalDesreg = filtrados.filter(function (r) { return r.desreg; }).length;
 
       document.getElementById("app").innerHTML =
         '<div class="row g-3 mb-4">' +
-          '<div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-clipboard-check"></i><div class="num">' + monthRecordsCache.length + '</div><div class="lbl">Registros no mês</div></div></div>' +
-          '<div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-person-workspace"></i><div class="num">' + supersOrdenados.length + '</div><div class="lbl">Superintendentes</div></div></div>' +
+          '<div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-buildings"></i><div class="num">' + totalUnidadesMes + '</div><div class="lbl">Unidades no mês</div></div></div>' +
+          '<div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-person-workspace"></i><div class="num">' + gruposSuper.length + '</div><div class="lbl">Superintendentes</div></div></div>' +
           '<div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-exclamation-triangle"></i><div class="num">' + totalMp + '</div><div class="lbl">Casos MP</div></div></div>' +
           '<div class="col-6 col-md-3"><div class="kpi"><i class="bi bi-activity"></i><div class="num">' + totalDesreg + '</div><div class="lbl">Desregulação severa</div></div></div>' +
         '</div>' +
@@ -523,14 +760,21 @@
 
         '<div class="row g-3">' + cardsHtml + '</div>';
 
-      document.getElementById("footerInfo").textContent = mes + " · " + monthRecordsCache.length + " registros exibidos.";
+      document.getElementById("footerInfo").textContent =
+        mes + " · " + totalUnidadesMes + " escolas únicas (" + filtrados.length + " registros).";
     }
 
-    function abrirModalConsolidado(idx) {
-      const g = consolidatedCache[idx];
-      if (!g) return;
-      document.getElementById("modalSub").textContent = "Superintendente: " + g.superintendente;
-      document.getElementById("title").textContent = g.unidade + " (" + g.registros.length + " registros)";
+    function renderizarModalGrupo(g, subTitulo) {
+      document.getElementById("modalSub").textContent = subTitulo;
+      document.getElementById("title").textContent = g.unidade + " (" + g.registros.length + " registro" + (g.registros.length > 1 ? "s" : "") + ")";
+
+      let avisoVariacoes = "";
+      if (g.variacoes && g.variacoes.length > 1) {
+        avisoVariacoes =
+          '<div class="alert alert-light border rounded-4 py-2 px-3 mb-3 small text-secondary">' +
+            '<b>Grafias unificadas nesta unidade:</b> ' + escapeHtml(g.variacoes.join("  •  ")) +
+          '</div>';
+      }
 
       const html = g.registros.map(function (r) {
         const camposHtml = Object.entries(r.campos || {})
@@ -550,8 +794,11 @@
 
         return (
           '<div class="annual-record">' +
-            '<div class="d-flex justify-content-between align-items-center mb-2">' +
-              '<span class="annual-month">' + escapeHtml(r.mes) + '</span>' +
+            '<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">' +
+              '<div>' +
+                '<span class="annual-month">' + escapeHtml(r.mes) + '</span>' +
+                '<span class="ms-2 small text-secondary">Registrado como: <b>' + escapeHtml(r.unidade) + '</b></span>' +
+              '</div>' +
               '<span class="small text-secondary">' + escapeHtml(r.timestamp) + '</span>' +
             '</div>' +
             '<div class="row g-2">' + camposHtml + '</div>' +
@@ -559,35 +806,21 @@
         );
       }).join("");
 
-      document.getElementById("body").innerHTML = html;
+      document.getElementById("body").innerHTML = avisoVariacoes + html;
       const modal = getModal();
       if (modal) modal.show();
     }
 
-    function abrirModalRegistro(idx) {
-      const r = monthRecordsCache[idx];
-      if (!r) return;
-      document.getElementById("modalSub").textContent = r.mes + " · " + r.superintendente;
-      document.getElementById("title").textContent = r.unidade;
+    function abrirModalConsolidado(idx) {
+      const g = consolidatedCache[idx];
+      if (!g) return;
+      renderizarModalGrupo(g, "Superintendente: " + g.superintendente);
+    }
 
-      const camposHtml = Object.entries(r.campos || {})
-        .filter(function (entry) {
-          return entry[1] && !/CARIMBO|SUPERINTENDENTE|UNIDADE DE ENSINO|ENDEREÇO DE E-MAIL/i.test(entry[0]);
-        })
-        .map(function (entry) {
-          return (
-            '<div class="col-12 col-md-6">' +
-              '<div class="detail">' +
-                '<div class="label">' + escapeHtml(entry[0]) + '</div>' +
-                '<div class="value">' + escapeHtml(entry[1]) + '</div>' +
-              '</div>' +
-            '</div>'
-          );
-        }).join("");
-
-      document.getElementById("body").innerHTML = '<div class="row g-2">' + camposHtml + '</div>';
-      const modal = getModal();
-      if (modal) modal.show();
+    function abrirModalMes(idx) {
+      const g = monthUnitsCache[idx];
+      if (!g) return;
+      renderizarModalGrupo(g, g.registros[0].mes + " · " + g.superintendente);
     }
 
     carregarDados(false);
