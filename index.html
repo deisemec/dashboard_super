@@ -73,7 +73,7 @@
           </div>
         </div>
         <div class="d-flex gap-2 flex-wrap">
-          <button class="btn action-btn" id="syncBtn" type="button">
+          <button class="btn action-btn" id="syncBtn" type="button" onclick="carregarDados(true)">
             <i class="bi bi-arrow-clockwise me-1"></i>Sincronizar Drive
           </button>
         </div>
@@ -120,7 +120,7 @@
     let searchQuery = "";
     let consolidatedCache = [];
     let monthRecordsCache = [];
-    const bsModal = new bootstrap.Modal(document.getElementById("modal"));
+    let bsModal = null;
 
     const ORDEM_MESES = {
       "Janeiro": 1, "Fevereiro": 2, "Março": 3, "Abril": 4,
@@ -138,12 +138,21 @@
       "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12
     };
 
-    window.addEventListener("error", function (e) {
-      const app = document.getElementById("app");
-      if (app && app.innerHTML.indexOf("spinner-border") !== -1) {
-        app.innerHTML = '<div class="alert alert-danger rounded-4"><b>Erro no painel:</b> ' + escapeHtml(e.message) + '</div>';
+    function getModal() {
+      if (!bsModal && window.bootstrap) {
+        bsModal = new bootstrap.Modal(document.getElementById("modal"));
       }
-    });
+      return bsModal;
+    }
+
+    function escapeHtml(str) {
+      return String(str == null ? "" : str)
+        .replace(/\u0026/g, "\u0026amp;")
+        .replace(/\u003c/g, "\u0026lt;")
+        .replace(/\u003e/g, "\u0026gt;")
+        .replace(/\u0022/g, "\u0026quot;")
+        .replace(/\u0027/g, "\u0026#39;");
+    }
 
     function normalizarMesFront(mesRaw) {
       const s = String(mesRaw == null ? "" : mesRaw).trim();
@@ -184,24 +193,24 @@
 
     function pesoMes(nomeMes) {
       const partes = String(nomeMes || "").split(" ");
-      const m = partes[0];
-      const ano = partes[1];
-      return (parseInt(ano, 10) || 2026) * 100 + (ORDEM_MESES[m] || 0);
+      return (parseInt(partes[1], 10) || 2026) * 100 + (ORDEM_MESES[partes[0]] || 0);
     }
 
     async function carregarDados(forcarReleitura) {
       const btn = document.getElementById("syncBtn");
       const statusEl = document.getElementById("syncStatus");
-      btn.disabled = true;
-      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Sincronizando...';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Sincronizando...';
+      }
 
       const controller = new AbortController();
       const timeoutId = setTimeout(function () { controller.abort(); }, 25000);
 
       try {
-        const sep = WEB_APP_URL.indexOf("?") === -1 ? "?" : "&";
+        const sep = WEB_APP_URL.indexOf("?") === -1 ? "?" : "\u0026";
         const url = forcarReleitura
-          ? WEB_APP_URL + sep + "refresh=1&t=" + Date.now()
+          ? WEB_APP_URL + sep + "refresh=1\u0026t=" + Date.now()
           : WEB_APP_URL + sep + "t=" + Date.now();
 
         const resp = await fetch(url, {
@@ -217,34 +226,34 @@
         try {
           json = JSON.parse(texto);
         } catch (parseErr) {
-          throw new Error("Resposta inválida do Apps Script (verifique se a implantação está publicada como Qualquer pessoa).");
+          throw new Error("O Apps Script retornou HTML em vez de JSON. Verifique se a implantação está publicada como Qualquer pessoa.");
         }
 
         if (json.status === "ok" && json.meses) {
           BASE_DATA = normalizarPayloadMeses(json.meses);
           try {
-            localStorage.setItem("cache_inclusiva_2026_v3", JSON.stringify({
+            localStorage.setItem("cache_inclusiva_2026_v4", JSON.stringify({
               atualizado_em: json.atualizado_em,
               meses: BASE_DATA
             }));
           } catch (storageErr) {}
-          statusEl.textContent = "Sincronizado com Google Drive em " + json.atualizado_em;
+          if (statusEl) statusEl.textContent = "Sincronizado com Google Drive em " + json.atualizado_em;
           renderTabs();
           renderApp();
         } else {
-          throw new Error(json.message || "O Apps Script não retornou os meses esperados.");
+          throw new Error(json.message || "Resposta inesperada do Apps Script.");
         }
       } catch (err) {
         clearTimeout(timeoutId);
         const msgErro = err.name === "AbortError"
-          ? "Tempo limite de 25 segundos esgotado ao aguardar o Google Drive."
+          ? "Tempo limite de 25 segundos esgotado ao aguardar resposta do Google Drive."
           : err.message;
 
-        const cache = localStorage.getItem("cache_inclusiva_2026_v3");
+        const cache = localStorage.getItem("cache_inclusiva_2026_v4");
         if (cache) {
           const parsed = JSON.parse(cache);
           BASE_DATA = normalizarPayloadMeses(parsed.meses || {});
-          statusEl.textContent = "Exibindo cópia local (" + parsed.atualizado_em + ") · " + msgErro;
+          if (statusEl) statusEl.textContent = "Exibindo cópia local (" + parsed.atualizado_em + ") · " + msgErro;
           renderTabs();
           renderApp();
         } else {
@@ -254,8 +263,10 @@
             '</div>';
         }
       } finally {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>Sincronizar Drive';
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>Sincronizar Drive';
+        }
       }
     }
 
@@ -590,7 +601,8 @@
       }).join("");
 
       document.getElementById("body").innerHTML = html;
-      bsModal.show();
+      const modal = getModal();
+      if (modal) modal.show();
     }
 
     function abrirModalRegistro(idx) {
@@ -615,21 +627,9 @@
         }).join("");
 
       document.getElementById("body").innerHTML = '<div class="row g-2">' + camposHtml + '</div>';
-      bsModal.show();
+      const modal = getModal();
+      if (modal) modal.show();
     }
-
-    function escapeHtml(str) {
-      return String(str == null ? "" : str)
-        .replace(/&/g, "&")
-        .replace(/</g, "<")
-        .replace(/>/g, ">")
-        .replace(/"/g, """)
-        .replace(/'/g, "'");
-    }
-
-    document.getElementById("syncBtn").addEventListener("click", function () {
-      carregarDados(true);
-    });
 
     carregarDados(false);
   </script>
