@@ -49,13 +49,6 @@
     .detail { border: 1px solid var(--line); border-radius: 14px; padding: 13px; background: #fbfcfd; height: 100%; }
     .label { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 800; }
     .value { font-size: 13.5px; font-weight: 600; margin-top: 4px; white-space: pre-wrap; }
-    .annual-summary, .consolidated-table { background: #fff; border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 6px 20px rgba(11,47,79,.06); overflow: hidden; }
-    .annual-summary thead th, .consolidated-table thead th { background: #eef5fb; color: var(--deep); font-size: 11.5px; white-space: nowrap; border-bottom: 1px solid var(--line); }
-    .consolidated-table table { margin: 0; min-width: 1260px; }
-    .consolidated-table td { font-size: 12px; vertical-align: middle; }
-    .consolidated-table .total-row td { background: #f4f8fc; color: var(--deep); font-weight: 800; }
-    .consolidated-click { cursor: pointer; }
-    .consolidated-click:hover { background: #f3f9ff; }
     .annual-month { display: inline-block; padding: 4px 9px; border-radius: 999px; background: #edf4fb; color: var(--deep); font-size: 11px; font-weight: 800; }
     .annual-record { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin-bottom: 12px; }
   </style>
@@ -232,7 +225,7 @@
         if (json.status === "ok" && json.meses) {
           BASE_DATA = normalizarPayloadMeses(json.meses);
           try {
-            localStorage.setItem("cache_inclusiva_2026_v4", JSON.stringify({
+            localStorage.setItem("cache_inclusiva_2026_v5", JSON.stringify({
               atualizado_em: json.atualizado_em,
               meses: BASE_DATA
             }));
@@ -249,7 +242,7 @@
           ? "Tempo limite de 25 segundos esgotado ao aguardar resposta do Google Drive."
           : err.message;
 
-        const cache = localStorage.getItem("cache_inclusiva_2026_v4");
+        const cache = localStorage.getItem("cache_inclusiva_2026_v5");
         if (cache) {
           const parsed = JSON.parse(cache);
           BASE_DATA = normalizarPayloadMeses(parsed.meses || {});
@@ -280,7 +273,7 @@
       let html =
         '<li class="nav-item">' +
           '<button class="nav-link tab ' + (currentMonth === "Consolidado" ? "active" : "") + '" onclick="setMonth(\'Consolidado\')">' +
-            '<i class="bi bi-table me-1"></i>Consolidado' +
+            '<i class="bi bi-layers me-1"></i>Consolidado' +
           '</button>' +
         '</li>';
 
@@ -340,25 +333,12 @@
       const somaAAI = filtrados.reduce(function (s, r) { return s + (Number(r.aai_qtd) || 0); }, 0);
       const somaNovatos = filtrados.reduce(function (s, r) { return s + (Number(r.novatos_qtd) || 0); }, 0);
 
-      let linhasResumo = "";
-      meses.forEach(function (m) {
-        const regM = BASE_DATA[m] || [];
-        const supM = new Set(regM.map(function (r) { return String(r.superintendente || "").toLowerCase(); })).size;
-        const uniM = new Set(regM.map(function (r) { return String(r.unidade || "").toLowerCase(); })).size;
-        linhasResumo +=
-          '<tr style="cursor:pointer" onclick="setMonth(\'' + escapeHtml(m) + '\')">' +
-            '<td><span class="annual-month">' + escapeHtml(m) + '</span></td>' +
-            '<td><b>' + regM.length + '</b></td>' +
-            '<td>' + supM + '</td>' +
-            '<td>' + uniM + '</td>' +
-          '</tr>';
-      });
-
-      const mapa = new Map();
+      // Agrupa por Superintendente + Unidade de Ensino
+      const mapaUnidades = new Map();
       filtrados.forEach(function (r) {
         const chave = String(r.superintendente || "").toLowerCase() + "||" + String(r.unidade || "").toLowerCase();
-        if (!mapa.has(chave)) {
-          mapa.set(chave, {
+        if (!mapaUnidades.has(chave)) {
+          mapaUnidades.set(chave, {
             superintendente: r.superintendente,
             unidade: r.unidade,
             registros: [],
@@ -368,7 +348,7 @@
             projeto: 0, desreg: 0, form_prof: 0, form_aai: 0, nov_flag: 0, desist: 0
           });
         }
-        const g = mapa.get(chave);
+        const g = mapaUnidades.get(chave);
         g.registros.push(r);
         g.mesesSet.add(r.mes);
         g.laudo += Number(r.laudo) || 0;
@@ -386,54 +366,72 @@
         g.desist += Number(r.desistencia_aai) || 0;
       });
 
-      consolidatedCache = Array.from(mapa.values()).sort(function (a, b) {
+      consolidatedCache = Array.from(mapaUnidades.values()).sort(function (a, b) {
         return String(a.superintendente).localeCompare(String(b.superintendente), "pt-BR") ||
                String(a.unidade).localeCompare(String(b.unidade), "pt-BR");
       });
 
-      const totais = { reg: 0, laudo: 0, aai: 0, novatos: 0, nec_aai: 0, sei: 0, mp: 0, aval: 0, projeto: 0, desreg: 0, form_prof: 0, form_aai: 0, nov_flag: 0, desist: 0 };
-      let linhasTabela = "";
-
+      // Agrupa as unidades consolidadas por Superintendente (mesmo visual das abas mensais)
+      const porSuper = new Map();
       consolidatedCache.forEach(function (g, idx) {
-        totais.reg += g.registros.length;
-        totais.laudo += g.laudo;
-        totais.aai += g.aai;
-        totais.novatos += g.novatos;
-        totais.nec_aai += g.nec_aai;
-        totais.sei += g.sei;
-        totais.mp += g.mp;
-        totais.aval += g.aval;
-        totais.projeto += g.projeto;
-        totais.desreg += g.desreg;
-        totais.form_prof += g.form_prof;
-        totais.form_aai += g.form_aai;
-        totais.nov_flag += g.nov_flag;
-        totais.desist += g.desist;
-
-        linhasTabela +=
-          '<tr class="consolidated-click" onclick="abrirModalConsolidado(' + idx + ')">' +
-            '<td><b>' + escapeHtml(g.superintendente) + '</b></td>' +
-            '<td>' + escapeHtml(g.unidade) + '</td>' +
-            '<td>' + g.registros.length + '</td>' +
-            '<td>' + g.mesesSet.size + '</td>' +
-            '<td>' + g.laudo + '</td>' +
-            '<td>' + g.aai + '</td>' +
-            '<td>' + (g.novatos || "—") + '</td>' +
-            '<td>' + g.nec_aai + '</td>' +
-            '<td>' + g.sei + '</td>' +
-            '<td>' + g.mp + '</td>' +
-            '<td>' + g.aval + '</td>' +
-            '<td>' + g.projeto + '</td>' +
-            '<td>' + g.desreg + '</td>' +
-            '<td>' + g.form_prof + '</td>' +
-            '<td>' + g.form_aai + '</td>' +
-            '<td>' + g.nov_flag + '</td>' +
-            '<td>' + g.desist + '</td>' +
-          '</tr>';
+        g.registros.sort(function (a, b) { return pesoMes(b.mes) - pesoMes(a.mes); });
+        g._cacheIdx = idx;
+        if (!porSuper.has(g.superintendente)) porSuper.set(g.superintendente, []);
+        porSuper.get(g.superintendente).push(g);
       });
 
-      const totalSupersGeral = new Set(todos.map(function (r) { return String(r.superintendente || "").toLowerCase(); })).size;
-      const totalUnidadesGeral = new Set(todos.map(function (r) { return String(r.unidade || "").toLowerCase(); })).size;
+      const supersOrdenados = Array.from(porSuper.entries()).sort(function (a, b) {
+        return String(a[0]).localeCompare(String(b[0]), "pt-BR");
+      });
+
+      let cardsHtml = "";
+      supersOrdenados.forEach(function (entry) {
+        const sup = entry[0];
+        const unidades = entry[1];
+        const totalRegSuper = unidades.reduce(function (acc, u) { return acc + u.registros.length; }, 0);
+
+        const unitsHtml = unidades.map(function (g) {
+          const mesesLista = Array.from(g.mesesSet)
+            .sort(function (a, b) { return pesoMes(b) - pesoMes(a); })
+            .map(function (m) { return m.replace(" 2026", ""); })
+            .join(", ");
+
+          const pills = [];
+          pills.push('<span class="pill neutral">' + g.registros.length + ' reg.</span>');
+          if (g.laudo) pills.push('<span class="pill neutral">' + g.laudo + ' PEE laudo</span>');
+          if (g.aai) pills.push('<span class="pill ok">' + g.aai + ' AAI</span>');
+          if (g.nec_aai) pills.push('<span class="pill warn">Necessita AAI</span>');
+          if (g.sei) pills.push('<span class="pill ok">SEI informado</span>');
+          if (g.mp) pills.push('<span class="pill bad">Notificação MP</span>');
+          if (g.desreg) pills.push('<span class="pill bad">Desregulação severa</span>');
+          if (g.projeto) pills.push('<span class="pill ok">Projeto ativo</span>');
+          if (g.form_aai) pills.push('<span class="pill ok">Formação AAI</span>');
+          if (g.desist) pills.push('<span class="pill warn">Encerr./Desist. AAI</span>');
+
+          return (
+            '<div class="unit" onclick="abrirModalConsolidado(' + g._cacheIdx + ')">' +
+              '<div class="fw-bold text-dark">' + escapeHtml(g.unidade) + '</div>' +
+              '<div class="small text-secondary">' + escapeHtml(mesesLista) + '</div>' +
+              '<div class="mt-1">' + pills.join("") + '</div>' +
+            '</div>'
+          );
+        }).join("");
+
+        cardsHtml +=
+          '<div class="col-12 col-md-6 col-xl-4">' +
+            '<div class="super">' +
+              '<div class="super-head">' +
+                '<div class="name">' + escapeHtml(sup) + '</div>' +
+                '<div class="meta">' + unidades.length + ' unidade(s) · ' + totalRegSuper + ' registro(s)</div>' +
+              '</div>' +
+              '<div class="unit-list">' + unitsHtml + '</div>' +
+            '</div>' +
+          '</div>';
+      });
+
+      if (!cardsHtml) {
+        cardsHtml = '<div class="col-12"><div class="alert alert-light border rounded-4 text-center text-secondary py-4">Nenhuma unidade ou superintendente encontrado para a pesquisa atual.</div></div>';
+      }
 
       document.getElementById("app").innerHTML =
         '<div class="row g-3 mb-4">' +
@@ -446,51 +444,12 @@
           '<div class="col-6 col-md-4 col-xl"><div class="kpi"><i class="bi bi-person-plus"></i><div class="num">' + somaNovatos + '</div><div class="lbl">Novatos identif.</div></div></div>' +
         '</div>' +
 
-        '<div class="mb-3">' +
-          '<h2 class="h5 fw-bold mb-1">Consolidado — todos os meses</h2>' +
-          '<div class="small text-secondary">Clique em qualquer linha da tabela para abrir o histórico completo de acompanhamento da unidade.</div>' +
-          '<div class="search d-flex align-items-center gap-2 mt-3">' +
-            '<i class="bi bi-search text-secondary"></i>' +
-            '<input id="q" placeholder="Pesquisar Superintendente ou Unidade de Ensino..." oninput="setSearch(this.value)" value="' + escapeHtml(searchQuery) + '">' +
-          '</div>' +
+        '<div class="search d-flex align-items-center gap-2 mb-4">' +
+          '<i class="bi bi-search text-secondary"></i>' +
+          '<input id="q" placeholder="Filtrar superintendente ou escola no consolidado..." oninput="setSearch(this.value)" value="' + escapeHtml(searchQuery) + '">' +
         '</div>' +
 
-        '<div class="annual-summary mb-4">' +
-          '<div class="p-3 border-bottom" style="border-color:var(--line)!important"><b>Meses incluídos na base</b></div>' +
-          '<div class="table-responsive">' +
-            '<table class="table align-middle mb-0">' +
-              '<thead><tr><th>Mês</th><th>Registros</th><th>Superintendentes</th><th>Unidades</th></tr></thead>' +
-              '<tbody>' +
-                linhasResumo +
-                '<tr class="fw-bold bg-light"><td>Total Geral</td><td>' + todos.length + '</td><td>' + totalSupersGeral + '</td><td>' + totalUnidadesGeral + '</td></tr>' +
-              '</tbody>' +
-            '</table>' +
-          '</div>' +
-        '</div>' +
-
-        '<div class="consolidated-table table-responsive">' +
-          '<table class="table align-middle">' +
-            '<thead>' +
-              '<tr>' +
-                '<th>Superintendente</th><th>Unidade</th><th>Reg.</th><th>Meses</th>' +
-                '<th>PEE Laudo</th><th>AAI</th><th>Novatos</th><th>Nec. AAI</th>' +
-                '<th>Proc. SEI</th><th>MP</th><th>PAEE/Aval.</th><th>Projeto</th>' +
-                '<th>Desreg. Sev.</th><th>Form. Prof.</th><th>Form. AAI</th><th>Novatos Flag</th><th>Encerr./Desist.</th>' +
-              '</tr>' +
-            '</thead>' +
-            '<tbody>' +
-              linhasTabela +
-              '<tr class="total-row">' +
-                '<td colspan="2">TOTAL GERAL</td>' +
-                '<td>' + totais.reg + '</td><td>' + meses.length + '</td><td>' + totais.laudo + '</td>' +
-                '<td>' + totais.aai + '</td><td>' + totais.novatos + '</td><td>' + totais.nec_aai + '</td>' +
-                '<td>' + totais.sei + '</td><td>' + totais.mp + '</td><td>' + totais.aval + '</td>' +
-                '<td>' + totais.projeto + '</td><td>' + totais.desreg + '</td><td>' + totais.form_prof + '</td>' +
-                '<td>' + totais.form_aai + '</td><td>' + totais.nov_flag + '</td><td>' + totais.desist + '</td>' +
-              '</tr>' +
-            '</tbody>' +
-          '</table>' +
-        '</div>';
+        '<div class="row g-3">' + cardsHtml + '</div>';
 
       document.getElementById("footerInfo").textContent =
         "Consolidado · " + meses.length + " meses · " + filtrados.length + " registros exibidos.";
